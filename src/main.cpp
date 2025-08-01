@@ -5,11 +5,12 @@
 // #include <FastLED.h>
 // #include <Adafruit_NeoPixel.h>
 #include <WS2812FX.h>
-#include "storage.h"
+#include "storage_handler.h"
 
 #define ONBOARD_LED_PIN 48
 #define TIMER_MS 5000
 
+StorageHandler storage;
 // USBMSC MSC;
 // CRGB leds[1];
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -43,7 +44,8 @@ void setup() {
 
     Serial.println("\nESP32-S3 USB MSC with Pre-formatted FAT16");
 
-    initStorage();
+    storage.begin();
+
     ws2812fx.setSpeed(100);
     }
 

@@ -18,14 +18,22 @@
 #define DATA_START_SECTOR (RESERVED_SECTORS + NUM_FATS * FAT_SECTORS + ROOT_DIR_SECTORS)
 
 
-int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize);
-int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize);
-bool _onStartStop(uint8_t lun, bool start, bool load_eject);
+class StorageHandler
+    {
+    public:
+        bool begin();
+        //
+    private:
+        USBMSC MSC;
+        //
+        static int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize);
+        static int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize);
+        static bool _onStartStop(uint8_t lun, bool start, bool load_eject);
 
-void _formatStorageAsFAT16();
-bool _isValidFAT16(File);
+        void _formatStorageAsFAT16();
+        bool _isValidFAT16(File);
 
-bool initStorage();
+    };
 
 
 #endif

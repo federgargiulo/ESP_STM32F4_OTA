@@ -1,10 +1,9 @@
-#include "storage.h"
+#include "storage_handler.h"
 
 
-USBMSC MSC;
 
 // Callback for read operation
-int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize)
+int32_t StorageHandler::_onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize)
     {
     if (lba >= STORAGE_SECTORS)
         {
@@ -38,7 +37,7 @@ int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize)
     }
 
 // Callback for write operation
-int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
+int32_t StorageHandler::_onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
     if (lba >= STORAGE_SECTORS)
         return -1;
 
@@ -61,7 +60,7 @@ int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsiz
     }
 
 // Start/Stop callback (required for eject/safely remove)
-bool _onStartStop(uint8_t lun, bool start, bool load_eject) {
+bool StorageHandler::_onStartStop(uint8_t lun, bool start, bool load_eject) {
     if (!start) {
         // Host wants to unmount/eject
         Serial.println("🛑 Host sent STOP command (eject)");
@@ -92,7 +91,7 @@ bool _onStartStop(uint8_t lun, bool start, bool load_eject) {
     }
 
 
-void _formatStorageAsFAT16() {
+void StorageHandler::_formatStorageAsFAT16() {
     constexpr size_t numDataSectors = STORAGE_SECTORS - DATA_START_SECTOR;
     constexpr uint16_t numClusters = numDataSectors / 1;  // 1 sector/cluster
 
@@ -192,7 +191,7 @@ void _formatStorageAsFAT16() {
     }
 
 
-bool _isValidFAT16(File storageFile) {
+bool StorageHandler::_isValidFAT16(File storageFile) {
     if (!storageFile) return false;
     uint8_t buf[512];
     storageFile.seek(0);
@@ -203,7 +202,7 @@ bool _isValidFAT16(File storageFile) {
     }
 
 
-bool initStorage() {
+bool StorageHandler::begin() {
     // Initialize LittleFS
     if (!LittleFS.begin(true)) {
         Serial.println("❌ ERROR: LittleFS init failed");
@@ -266,10 +265,10 @@ bool initStorage() {
     MSC.vendorID("ESP32-S3");
     MSC.productID("FAT16-MSC");
     MSC.productRevision("1.0");
-    MSC.onRead(_onRead);
-    MSC.onWrite(_onWrite);
+    MSC.onRead(StorageHandler::_onRead);
+    MSC.onWrite(StorageHandler::_onWrite);
     MSC.mediaPresent(true);
-    MSC.onStartStop(_onStartStop);
+    MSC.onStartStop(StorageHandler::_onStartStop);
 
     if (!MSC.begin(STORAGE_SECTORS, SECTOR_SIZE)) {
         Serial.println("❌ ERROR: MSC init failed");
