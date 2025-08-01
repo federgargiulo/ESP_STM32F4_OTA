@@ -1,19 +1,16 @@
 #include <Arduino.h>
-// #include "USB.h"
-// #include "USBMSC.h"
-// #include <LittleFS.h>
-// #include <FastLED.h>
-// #include <Adafruit_NeoPixel.h>
 #include <WS2812FX.h>
 #include "storage_handler.h"
+#include "status_led_handler.h"
 
-#define ONBOARD_LED_PIN 48
-#define TIMER_MS 5000
+#define LED_PIN 48
+// #define TIMER_MS 5000
+
+WS2812FX ws2812fx = WS2812FX(1, LED_PIN, NEO_GRB + NEO_KHZ800);
+
 
 StorageHandler storage;
-// USBMSC MSC;
-// CRGB leds[1];
-WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
+StatusLedHandler statusLed;
 
 unsigned long last_change = 0;
 unsigned long now = 0;
@@ -30,12 +27,13 @@ void setup() {
         delay(10);  // Wait up to 5 seconds for host to connect
         }
 
-    ws2812fx.init();
-    ws2812fx.setBrightness(8);
-    ws2812fx.setSpeed(1000);
-    ws2812fx.setColor(0x007BFF);
-    ws2812fx.setMode(FX_MODE_BLINK);
-    ws2812fx.start();
+    statusLed.begin(&ws2812fx);
+    // ws2812fx.init();
+    // ws2812fx.setBrightness(8);
+    // ws2812fx.setSpeed(1000);
+    // ws2812fx.setColor(0x007BFF);
+    // ws2812fx.setMode(FX_MODE_BLINK);
+    // ws2812fx.start();
     // FastLED.addLeds<WS2812B, ONBOARD_LED_PIN, GRB>(leds, 1);
     // leds[0] = CRGB::Green;
 
@@ -46,7 +44,8 @@ void setup() {
 
     storage.begin();
 
-    ws2812fx.setSpeed(100);
+    // ws2812fx.setSpeed(100);
+    statusLed.setSpeed(100);
     }
 
 
@@ -55,7 +54,8 @@ void loop() {
 
     now = millis();
 
-    ws2812fx.service();
+    // ws2812fx.service();
+    statusLed.update();
 
     // if (now - last_change > TIMER_MS) {
     //     ws2812fx.setMode((ws2812fx.getMode() + 1) % ws2812fx.getModeCount());
