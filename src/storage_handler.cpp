@@ -203,6 +203,7 @@ bool StorageHandler::_isValidFAT16(File storageFile) {
 
 
 bool StorageHandler::begin() {
+    this->eventManager->queueEvent(EventManager::kEventUser0, STORAGE_INIT_START);
     // Initialize LittleFS
     if (!LittleFS.begin(true)) {
         Serial.println("❌ ERROR: LittleFS init failed");

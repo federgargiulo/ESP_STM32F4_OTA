@@ -4,6 +4,10 @@
 #include "USB.h"
 #include "USBMSC.h"
 #include <LittleFS.h>
+#include <EventManager.h>
+#include "custom_event_codes.h"
+
+
 
 #define SECTOR_SIZE 512
 #define STORAGE_SIZE_KB 1024  // 1MB
@@ -23,8 +27,12 @@ class StorageHandler
     public:
         bool begin();
         //
+        void attachEventManager(EventManager* eventManager) { this->eventManager = eventManager; }
+        //
     private:
         USBMSC MSC;
+        //
+        EventManager* eventManager;
         //
         static int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize);
         static int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize);

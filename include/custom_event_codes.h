@@ -1,0 +1,1 @@
+#define STORAGE_INIT_START  34
