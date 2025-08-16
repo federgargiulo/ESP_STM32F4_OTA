@@ -1,21 +1,144 @@
 #include <Arduino.h>
-#include <WS2812FX.h>
-#include <EventManager.h>
+#include <WS2812FX.h>       // https://github.com/kitesurfer1404/WS2812FX
+#include <WiFiManager.h>    // https://github.com/tzapu/WiFiManager
+#include <EventManager.h>   // https://github.com/igormiktor/arduino-EventManager
+#include <Update.h>
+#include <Preferences.h>
+#include "defines.h"
 #include "custom_event_codes.h"
 #include "storage_handler.h"
 #include "network_handler.h"
-#include <Preferences.h>
 
 // --- onboard WS2812 rgb led handling
-#define LED_PIN 48
-WS2812FX ws2812fx = WS2812FX(1, LED_PIN, NEO_GRB + NEO_KHZ800);
+WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 EventManager eventManager;
 StorageHandler storage;
 NetworkHandler network;
 
-Preferences preferences;
+// Preferences preferences;
 
+// #define FORCE_AP_BUTTON_PIN 0
+
+WiFiManager wm; // global wm instance
+bool wmPortalStarted = false;
+String device_id;
+String secret;
+
+// WiFiManagerParameter custom_button; // global param ( for non blocking w params )
+String custom_html_code;
+WiFiManagerParameter custom_html; // global param ( for non blocking w params )
+// WiFiManagerParameter device_id_custom_field; // global param ( for non blocking w params )
+
+// int customFieldLength = 40;
+// char* custom_html_code;
+
+Preferences prefs;
+
+
+void checkResetWiFiCredentialsButton()
+    {
+    // check for button press
+    if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW)
+        {
+        // poor mans debounce/press-hold, code not ideal for production
+        delay(100);
+        if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW)
+            {
+            Serial.println("⚠️  Detected reset credentials button pressed. Erasing Config...");
+            wm.resetSettings();
+            }
+        }
+    }
+
+
+void configureWiFiManager()
+    {
+    device_id = prefs.getString("device_id", "");
+    secret = prefs.getString("secret", "");
+
+    // Add button on main portal → goes to /custom
+    // WiFiManagerParameter custom_button("<p><a href=\"/custom\"><button>Advanced Settings</button></a></p>");
+                // custom_html_code = "<br/><label for='customfieldid'>Custom Field Label</label><input type='radio' name='customfieldid' value='1' checked> One<br><input type='radio' name='customfieldid' value='2'> Two<br><input type='radio' name='customfieldid' value='3'> Three";
+    // new (&custom_button) WiFiManagerParameter("<p><a href=\"/custom\"><button>Advanced Settings</button></a></p>"); // custom html
+    // wm.addParameter(&custom_button);
+
+    custom_html_code = "<h2>Advanced Settings</h2><label for='input_deviceid'>Device ID:</label><input type='text' name='input_deviceid' value='" + device_id + "'/><label for='input_secret'>Secret:</label><input type='text' name='input_secret' value='" + secret + "'/>";
+    new (&custom_html) WiFiManagerParameter(custom_html_code.c_str()); // custom html input
+    wm.addParameter(&custom_html);
+
+    // wm.setCustomHeadElement(
+    //     "<p style='text-align:center;'><a href=\"/custom\"><button>Advanced Settings</button></a></p>"
+    // );
+    // wm.setCustomMenuHTML("<form action='/custom'><input type='submit' value='Advanced Settings'></form>");
+
+    WebServer* server = wm.server.get();   // use the global 'wm'
+    if (server)
+        {
+        // Custom page at /custom
+        server->on("/custom", []() {
+            String page = "<html><head><title>Advanced Config</title></head><body>";
+            page += "<h1>Advanced Config</h1>";
+            page += "<form action='/save' method='POST'>";
+            page += "Device ID: <input name='device_id' value='" + device_id + "'><br>";
+            page += "Secret: <input name='secret' value='" + secret + "'><br>";
+            page += "<input type='submit' value='Save'>";
+            page += "</form>";
+            page += "<br><a href='/'>Back</a>";
+            page += "</body></html>";
+            wm.server->send(200, "text/html", page);
+            });
+
+        // Save handler
+        server->on("/save", []() {
+            device_id = wm.server->arg("device_id");
+            secret = wm.server->arg("secret");
+
+            prefs.putString("device_id", device_id);
+            prefs.putString("secret", secret);
+
+            String page = "<html><body><h1>Saved!</h1>";
+            page += "Device ID: " + device_id + "<br>";
+            page += "Secret: " + secret + "<br>";
+            page += "<a href='/'>Back to main</a>";
+            page += "</body></html>";
+            wm.server->send(200, "text/html", page);
+
+            Serial.println("✅ Saved new Device ID: " + device_id);
+            Serial.println("✅ Saved new Secret: " + secret);
+            });
+        }
+
+
+    // Attach handlers when the internal webserver is created
+    // wm.setWebServerCallback([]() {
+    //     //
+    //     //
+    //     });
+
+
+
+    // Optional: detect portal start
+    wm.setAPCallback([](WiFiManager* wm) {
+        wmPortalStarted = true;
+        Serial.println("⚡ Captive portal started!");
+        });
+    }
+
+
+/*String getParam(String name) {
+    //read parameter from server, for customhmtl input
+    String value;
+    if (wm.server->hasArg(name)) {
+        value = wm.server->arg(name);
+        }
+    return value;
+    }
+
+void wifiManagerSaveParamCallback() {
+    Serial.println("[CALLBACK] saveParamCallback fired");
+    Serial.println("PARAM customfieldid = " + getParam("customfieldid"));
+    }*/
 
 
 void eventListener(int eventClass, int eventCode)
@@ -55,33 +178,110 @@ void eventListener(int eventClass, int eventCode)
             //
             //
         case EVT_REQ_INIT_WIFI:
-            // tries to connect to wifi
-            network.begin(&preferences, &eventManager);
-            network.tryConnectWifi();
+            // --- tries to connect to wifi
+            WiFi.mode(WIFI_STA); // explicitly set mode, esp defaults to STA+AP  
+            //wm.setConfigPortalBlocking(false);
+            // wm.setEnableConfigPortal(false);
+            wm.setConnectTimeout(15); // how long to try to connect for before continuing
+            //
+            network.begin(&eventManager);
+
+            wmPortalStarted = false;
+            // add a custom input field
+            // new (&custom_field) WiFiManagerParameter("customfieldid", "Custom Field Label", "Custom Field Value", customFieldLength,"placeholder=\"Custom Field Placeholder\"");
+
+            // test custom html input type(checkbox)
+            // new (&custom_field) WiFiManagerParameter("customfieldid", "Custom Field Label", "Custom Field Value", customFieldLength,"placeholder=\"Custom Field Placeholder\" type=\"checkbox\""); // custom html type
+
+            // test custom html(radio)
+            // custom_html_code = "<br/><label for='customfieldid'>Custom Field Label</label><input type='radio' name='customfieldid' value='1' checked> One<br><input type='radio' name='customfieldid' value='2'> Two<br><input type='radio' name='customfieldid' value='3'> Three";
+            // new (&custom_field) WiFiManagerParameter(custom_html_code); // custom html input
+
+            // wm.addParameter(&custom_field);
+
+            // id/name, placeholder/prompt, default, length
+            // WiFiManagerParameter deviceIdParameter("device_id", "Device ID:", "test_device_001", 40);
+            // new (&device_id_custom_field) WiFiManagerParameter("device_id", "Device ID:", "test_device_001", 40);
+            // wm.addParameter(&device_id_custom_field);
+
+
+            // wm.setSaveParamsCallback(wifiManagerSaveParamCallback);
+            //
+            // success = wm.autoConnect(); // auto generated AP name from chipid
+            // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
+            success = wm.autoConnect(WIFI_AP_NAME_PREFIX, WIFI_AP_PASSWORD); // password protected ap
+            Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\n", success);
+            if (!success || (success && wmPortalStarted))
+                eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_FAILURE);
+            else
+                {
+                // Check how we got here
+                Serial.println(wmPortalStarted ? "🔑 Connected via captive portal" : "📡 Connected using stored credentials");
+                eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_SUCCESS);
+                }
+
+
+
+            // if (!success) {
+            //     Serial.println("Failed to connect or hit timeout");
+            //     // ESP.restart();
+            //     }
+            // else {
+            //     //if you get here you have connected to the WiFi    
+            //     Serial.println("connected...yeey :)");
+            //     }
+
             // eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_INIT_WIFI_SUCCESS : EVT_INIT_WIFI_FAILURE);
             break;
             //
             //
         case EVT_INIT_WIFI_SUCCESS:
+            //
             // TODO: handle connect success
+            ws2812fx.setSpeed(2000);
+            ws2812fx.setColor(0x00aa00);
+            ws2812fx.setMode(FX_MODE_FADE);
+            //
+            eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_FETCH_UPDATE_MANIFEST);
+            //
             break;
             //
             //
         case EVT_INIT_WIFI_FAILURE:
+            Serial.println("[D] EVT_INIT_WIFI_FAILURE");
             // TODO: handle connect failure
             ws2812fx.setSpeed(1000);
-            // ws2812fx.setColor(0x00aa00);
             ws2812fx.setMode(FX_MODE_RUNNING_RED_BLUE);
-
+            //
+            //wm.setConfigPortalBlocking(false);
+            //wm.startConfigPortal();
+            //
+            break;
+            //
+            //
+        case EVT_REQ_FETCH_UPDATE_MANIFEST:
+            //
+            success = network.fetchUpdateManifest();
+            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_FETCH_UPDATE_MANIFEST_FAILURE);
+            //
+            break;
+            //
+            //
+        case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
+            //
+            network.checkUpdateFor("esp32");
+            //
             break;
         }
     }
 
 
-void setup() {
+void setup()
+    {
     eventManager.addListener(EventManager::kEventUser0, eventListener);
     //
-    //statusLed.begin(&ws2812fx);
+    pinMode(RESET_CREDENTIALS_BUTTON_PIN, INPUT_PULLUP);
+    //
     ws2812fx.init();
     ws2812fx.setBrightness(8);
     ws2812fx.setSpeed(1000);
@@ -100,6 +300,11 @@ void setup() {
 
     Serial.println("\nESP32-S3 USB MSC with Pre-formatted FAT16");
     //
+    checkResetWiFiCredentialsButton();
+    //
+    prefs.begin("config", false);
+    configureWiFiManager();
+    //
     // signals boot complete
     eventManager.queueEvent(EventManager::kEventUser0, EVT_BOOT_COMPLETE);
     }
@@ -110,6 +315,8 @@ void loop() {
 
     ws2812fx.service();
     eventManager.processEvent();
+
+    wm.process();
     //
     // statusLed.update();
 
