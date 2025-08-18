@@ -8,20 +8,29 @@
 #include "custom_event_codes.h"
 
 
-class NetworkHandler
+class RequestsHandler
     {
     public:
         void begin(EventManager* eventManager);
         //
+        bool authenticate();
         bool fetchUpdateManifest();
         bool checkUpdateFor(const char* chipFamily);
-
+        //
+        void setDeviceID(String* instance) { this->deviceId = instance; }
+        void setDeviceSecret(String* instance) { this->deviceSecret = instance; }
         //
     private:
         EventManager* eventManager;
         //
+        String* deviceId;
+        String* deviceSecret;
+        //
+        String authToken;
+        //
         JsonDocument jsondoc;
         String payload;
+
     };
 
 

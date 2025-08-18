@@ -7,14 +7,14 @@
 #include "defines.h"
 #include "custom_event_codes.h"
 #include "storage_handler.h"
-#include "network_handler.h"
+#include "requests_handler.h"
 
 // --- onboard WS2812 rgb led handling
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 EventManager eventManager;
 StorageHandler storage;
-NetworkHandler network;
+RequestsHandler requests;
 
 // Preferences preferences;
 
@@ -52,6 +52,25 @@ void checkResetWiFiCredentialsButton()
     }
 
 
+String getWMParam(String name) {
+    //read parameter from server, for custom input
+    String value;
+    if (wm.server->hasArg(name))
+        value = wm.server->arg(name);
+    return value;
+    }
+
+
+void wifiManagerSaveCustomParamsCallback() {
+    Serial.println("[CALLBACK] saveParamCallback fired");
+    Serial.println("PARAM input_deviceid = " + getWMParam("input_deviceid"));
+    Serial.println("PARAM input_secret = " + getWMParam("input_secret"));
+    //
+    prefs.putString("device_id", getWMParam("input_deviceid"));
+    prefs.putString("secret", getWMParam("input_secret"));
+    }
+
+
 void configureWiFiManager()
     {
     device_id = prefs.getString("device_id", "");
@@ -67,6 +86,8 @@ void configureWiFiManager()
     new (&custom_html) WiFiManagerParameter(custom_html_code.c_str()); // custom html input
     wm.addParameter(&custom_html);
 
+    wm.setSaveParamsCallback(wifiManagerSaveCustomParamsCallback);
+
     // wm.setCustomHeadElement(
     //     "<p style='text-align:center;'><a href=\"/custom\"><button>Advanced Settings</button></a></p>"
     // );
@@ -75,38 +96,38 @@ void configureWiFiManager()
     WebServer* server = wm.server.get();   // use the global 'wm'
     if (server)
         {
-        // Custom page at /custom
-        server->on("/custom", []() {
-            String page = "<html><head><title>Advanced Config</title></head><body>";
-            page += "<h1>Advanced Config</h1>";
-            page += "<form action='/save' method='POST'>";
-            page += "Device ID: <input name='device_id' value='" + device_id + "'><br>";
-            page += "Secret: <input name='secret' value='" + secret + "'><br>";
-            page += "<input type='submit' value='Save'>";
-            page += "</form>";
-            page += "<br><a href='/'>Back</a>";
-            page += "</body></html>";
-            wm.server->send(200, "text/html", page);
-            });
+        // // Custom page at /custom
+        // server->on("/custom", []() {
+        //     String page = "<html><head><title>Advanced Config</title></head><body>";
+        //     page += "<h1>Advanced Config</h1>";
+        //     page += "<form action='/save' method='POST'>";
+        //     page += "Device ID: <input name='device_id' value='" + device_id + "'><br>";
+        //     page += "Secret: <input name='secret' value='" + secret + "'><br>";
+        //     page += "<input type='submit' value='Save'>";
+        //     page += "</form>";
+        //     page += "<br><a href='/'>Back</a>";
+        //     page += "</body></html>";
+        //     wm.server->send(200, "text/html", page);
+        //     });
 
         // Save handler
-        server->on("/save", []() {
-            device_id = wm.server->arg("device_id");
-            secret = wm.server->arg("secret");
+        // server->on("/save", []() {
+        //     device_id = wm.server->arg("device_id");
+        //     secret = wm.server->arg("secret");
 
-            prefs.putString("device_id", device_id);
-            prefs.putString("secret", secret);
+        //     prefs.putString("device_id", device_id);
+        //     prefs.putString("secret", secret);
 
-            String page = "<html><body><h1>Saved!</h1>";
-            page += "Device ID: " + device_id + "<br>";
-            page += "Secret: " + secret + "<br>";
-            page += "<a href='/'>Back to main</a>";
-            page += "</body></html>";
-            wm.server->send(200, "text/html", page);
+        //     String page = "<html><body><h1>Saved!</h1>";
+        //     page += "Device ID: " + device_id + "<br>";
+        //     page += "Secret: " + secret + "<br>";
+        //     page += "<a href='/'>Back to main</a>";
+        //     page += "</body></html>";
+        //     wm.server->send(200, "text/html", page);
 
-            Serial.println("✅ Saved new Device ID: " + device_id);
-            Serial.println("✅ Saved new Secret: " + secret);
-            });
+        //     Serial.println("✅ Saved new Device ID: " + device_id);
+        //     Serial.println("✅ Saved new Secret: " + secret);
+        //     });
         }
 
 
@@ -126,19 +147,6 @@ void configureWiFiManager()
     }
 
 
-/*String getParam(String name) {
-    //read parameter from server, for customhmtl input
-    String value;
-    if (wm.server->hasArg(name)) {
-        value = wm.server->arg(name);
-        }
-    return value;
-    }
-
-void wifiManagerSaveParamCallback() {
-    Serial.println("[CALLBACK] saveParamCallback fired");
-    Serial.println("PARAM customfieldid = " + getParam("customfieldid"));
-    }*/
 
 
 void eventListener(int eventClass, int eventCode)
@@ -184,7 +192,9 @@ void eventListener(int eventClass, int eventCode)
             // wm.setEnableConfigPortal(false);
             wm.setConnectTimeout(15); // how long to try to connect for before continuing
             //
-            network.begin(&eventManager);
+            requests.begin(&eventManager);
+            requests.setDeviceID(&device_id);
+            requests.setDeviceSecret(&secret);
 
             wmPortalStarted = false;
             // add a custom input field
@@ -211,7 +221,8 @@ void eventListener(int eventClass, int eventCode)
             // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
             success = wm.autoConnect(WIFI_AP_NAME_PREFIX, WIFI_AP_PASSWORD); // password protected ap
             Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\n", success);
-            if (!success || (success && wmPortalStarted))
+            // if (!success || (success && wmPortalStarted))
+            if (!success)
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_FAILURE);
             else
                 {
@@ -242,7 +253,7 @@ void eventListener(int eventClass, int eventCode)
             ws2812fx.setColor(0x00aa00);
             ws2812fx.setMode(FX_MODE_FADE);
             //
-            eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_FETCH_UPDATE_MANIFEST);
+            eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_AUTHENTICATE);
             //
             break;
             //
@@ -259,17 +270,32 @@ void eventListener(int eventClass, int eventCode)
             break;
             //
             //
+        case EVT_REQ_AUTHENTICATE:
+            //
+            success = requests.authenticate();
+            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_REQ_FETCH_UPDATE_MANIFEST : EVT_NETWORK_ERROR);
+            //
+            break;
+            //
+            //
         case EVT_REQ_FETCH_UPDATE_MANIFEST:
             //
-            success = network.fetchUpdateManifest();
-            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_FETCH_UPDATE_MANIFEST_FAILURE);
+            success = requests.fetchUpdateManifest();
+            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_NETWORK_ERROR);
+            //
+            break;
+            //
+            //
+        case EVT_NETWORK_ERROR:
+            //
+            Serial.println("❌ NETWORK ERROR");
             //
             break;
             //
             //
         case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
             //
-            network.checkUpdateFor("esp32");
+            requests.checkUpdateFor("esp32");
             //
             break;
         }
