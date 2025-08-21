@@ -35,6 +35,9 @@ WiFiManagerParameter custom_html; // global param ( for non blocking w params )
 
 Preferences prefs;
 
+// ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+
 
 void checkResetWiFiCredentialsButton()
     {
@@ -52,6 +55,9 @@ void checkResetWiFiCredentialsButton()
     }
 
 
+// ----------------------------------------------------------------------------
+
+
 String getWMParam(String name) {
     //read parameter from server, for custom input
     String value;
@@ -59,6 +65,9 @@ String getWMParam(String name) {
         value = wm.server->arg(name);
     return value;
     }
+
+
+// ----------------------------------------------------------------------------
 
 
 void wifiManagerSaveCustomParamsCallback() {
@@ -71,75 +80,22 @@ void wifiManagerSaveCustomParamsCallback() {
     }
 
 
+// ----------------------------------------------------------------------------
+
+
 void configureWiFiManager()
     {
     device_id = prefs.getString("device_id", "");
     secret = prefs.getString("secret", "");
 
-    // Add button on main portal → goes to /custom
-    // WiFiManagerParameter custom_button("<p><a href=\"/custom\"><button>Advanced Settings</button></a></p>");
-                // custom_html_code = "<br/><label for='customfieldid'>Custom Field Label</label><input type='radio' name='customfieldid' value='1' checked> One<br><input type='radio' name='customfieldid' value='2'> Two<br><input type='radio' name='customfieldid' value='3'> Three";
-    // new (&custom_button) WiFiManagerParameter("<p><a href=\"/custom\"><button>Advanced Settings</button></a></p>"); // custom html
-    // wm.addParameter(&custom_button);
-
+    // custom html input fields
     custom_html_code = "<h2>Advanced Settings</h2><label for='input_deviceid'>Device ID:</label><input type='text' name='input_deviceid' value='" + device_id + "'/><label for='input_secret'>Secret:</label><input type='text' name='input_secret' value='" + secret + "'/>";
-    new (&custom_html) WiFiManagerParameter(custom_html_code.c_str()); // custom html input
+    new (&custom_html) WiFiManagerParameter(custom_html_code.c_str());
     wm.addParameter(&custom_html);
 
     wm.setSaveParamsCallback(wifiManagerSaveCustomParamsCallback);
 
-    // wm.setCustomHeadElement(
-    //     "<p style='text-align:center;'><a href=\"/custom\"><button>Advanced Settings</button></a></p>"
-    // );
-    // wm.setCustomMenuHTML("<form action='/custom'><input type='submit' value='Advanced Settings'></form>");
-
-    WebServer* server = wm.server.get();   // use the global 'wm'
-    if (server)
-        {
-        // // Custom page at /custom
-        // server->on("/custom", []() {
-        //     String page = "<html><head><title>Advanced Config</title></head><body>";
-        //     page += "<h1>Advanced Config</h1>";
-        //     page += "<form action='/save' method='POST'>";
-        //     page += "Device ID: <input name='device_id' value='" + device_id + "'><br>";
-        //     page += "Secret: <input name='secret' value='" + secret + "'><br>";
-        //     page += "<input type='submit' value='Save'>";
-        //     page += "</form>";
-        //     page += "<br><a href='/'>Back</a>";
-        //     page += "</body></html>";
-        //     wm.server->send(200, "text/html", page);
-        //     });
-
-        // Save handler
-        // server->on("/save", []() {
-        //     device_id = wm.server->arg("device_id");
-        //     secret = wm.server->arg("secret");
-
-        //     prefs.putString("device_id", device_id);
-        //     prefs.putString("secret", secret);
-
-        //     String page = "<html><body><h1>Saved!</h1>";
-        //     page += "Device ID: " + device_id + "<br>";
-        //     page += "Secret: " + secret + "<br>";
-        //     page += "<a href='/'>Back to main</a>";
-        //     page += "</body></html>";
-        //     wm.server->send(200, "text/html", page);
-
-        //     Serial.println("✅ Saved new Device ID: " + device_id);
-        //     Serial.println("✅ Saved new Secret: " + secret);
-        //     });
-        }
-
-
-    // Attach handlers when the internal webserver is created
-    // wm.setWebServerCallback([]() {
-    //     //
-    //     //
-    //     });
-
-
-
-    // Optional: detect portal start
+    // detects portal start
     wm.setAPCallback([](WiFiManager* wm) {
         wmPortalStarted = true;
         Serial.println("⚡ Captive portal started!");
@@ -147,6 +103,12 @@ void configureWiFiManager()
     }
 
 
+// ----------------------------------------------------------------------------
+
+
+
+
+// ----------------------------------------------------------------------------
 
 
 void eventListener(int eventClass, int eventCode)
@@ -219,7 +181,9 @@ void eventListener(int eventClass, int eventCode)
             //
             // success = wm.autoConnect(); // auto generated AP name from chipid
             // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
-            success = wm.autoConnect(WIFI_AP_NAME_PREFIX, WIFI_AP_PASSWORD); // password protected ap
+            char ap_name[32];
+            sprintf(ap_name, "%s%llX", WIFI_AP_NAME_PREFIX, ESP.getEfuseMac());
+            success = wm.autoConnect(ap_name, WIFI_AP_PASSWORD); // password protected ap
             Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\n", success);
             // if (!success || (success && wmPortalStarted))
             if (!success)
@@ -295,11 +259,29 @@ void eventListener(int eventClass, int eventCode)
             //
         case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
             //
-            requests.checkUpdateFor("esp32");
+            // checks if there is an update for this device
+            success = requests.checkUpdateFor("esp32");
+            if (success)
+                eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_PERFORM_OTA);
             //
             break;
+            //
+            //
+        case EVT_REQ_PERFORM_OTA:
+            //
+            success = requests.performOTA();
+            // eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_NETWORK_ERROR);
+            //
+            break;
+            //
+            //
         }
     }
+
+
+// ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
 
 
 void setup()
@@ -336,6 +318,9 @@ void setup()
     }
 
 
+// ----------------------------------------------------------------------------
+
+
 void loop() {
     // now = millis();
 
@@ -359,3 +344,6 @@ void loop() {
     //     }
     // delay(100);
     }
+
+
+// ----------------------------------------------------------------------------

@@ -62,8 +62,8 @@ bool RequestsHandler::fetchUpdateManifest()
         return false;
         }
     //
-    this->payload = http.getString();
-    Serial.printf("Fetched JSON manifest:\n%s\n", this->payload.c_str());
+    this->updateManifest = http.getString();
+    Serial.printf("Fetched JSON manifest:\n%s\n", this->updateManifest.c_str());
     http.end();
     //
     return true;
@@ -75,7 +75,7 @@ bool RequestsHandler::fetchUpdateManifest()
 
 bool RequestsHandler::checkUpdateFor(const char* chipFamily)
     {
-    DeserializationError err = deserializeJson(this->jsondoc, this->payload);
+    DeserializationError err = deserializeJson(this->jsondoc, this->updateManifest);
     if (err) {
         Serial.printf("JSON parsing failed: %s\n", err.c_str());
         return false;
@@ -89,8 +89,19 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
             if (strcmp(chipFamily, itemChipFamily) == 0)
                 {
                 String updateVersion = item["version"];
-                Serial.printf("Found update for '%s' chip family. Current version: '%s', update version: '%s'\n", chipFamily, FIRMWARE_VERSION, updateVersion.c_str());
-                return true;
+                if (!updateVersion.equalsIgnoreCase(FIRMWARE_VERSION))
+                    {
+                    Serial.printf("Found update for '%s' chip family. Current version: '%s', update version: '%s'\n", chipFamily, FIRMWARE_VERSION, updateVersion.c_str());
+                    //
+                    // saves ota url and md5 for future use
+                    JsonObject ota = item["ota"];
+                    this->otaURL = ota["url"].as<String>();
+                    this->otaMD5 = ota["md5"].as<String>();
+                    //
+                    return true;
+                    }
+                else
+                    Serial.println("Firmware already up-to-date.");
                 }
             }
     //
@@ -100,3 +111,106 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
 
 // ----------------------------------------------------------------------------
 
+
+// --- OTA with MD5 check ---
+bool RequestsHandler::performOTA()
+    {
+    WiFiClient client;
+    HTTPClient http;
+
+    Serial.printf("Starting OTA from: %s\n", this->otaURL.c_str());
+    http.begin(client, this->otaURL.c_str());
+    String authHeader = "Bearer " + this->authToken;
+    Serial.printf("[D] Authorization: %s\n", authHeader.c_str());
+    http.addHeader("Authorization", authHeader);
+
+    int httpCode = http.GET();
+    if (httpCode != HTTP_CODE_OK) {
+        Serial.printf("Firmware download failed, HTTP code: %d\n", httpCode);
+        http.end();
+        return false;
+        }
+
+    int contentLength = http.getSize();
+    if (contentLength <= 0) {
+        Serial.println("Invalid Content-Length");
+        http.end();
+        return false;
+        }
+
+    if (!Update.begin(contentLength)) {
+        Serial.println("Not enough space for OTA update");
+        http.end();
+        return false;
+        }
+
+    // Initialize MD5 context
+    mbedtls_md5_context ctx;
+    mbedtls_md5_init(&ctx);
+    mbedtls_md5_starts(&ctx);
+
+    WiFiClient* stream = http.getStreamPtr();
+    uint8_t buff[1024];
+    size_t written = 0;
+
+    while (http.connected() && written < (size_t)contentLength) {
+        size_t available = stream->available();
+        if (available) {
+            int toRead = (available > sizeof(buff)) ? sizeof(buff) : available;
+            int bytesRead = stream->readBytes(buff, toRead);
+            if (bytesRead > 0) {
+                // Feed both Update and MD5
+                Update.write(buff, bytesRead);
+                mbedtls_md5_update(&ctx, buff, bytesRead);
+                written += bytesRead;
+                }
+            }
+        else
+            delay(1);
+        }
+
+    // Finalize MD5
+    unsigned char result[16];
+    mbedtls_md5_finish(&ctx, result);
+    mbedtls_md5_free(&ctx);
+
+    http.end();
+
+    // Convert MD5 to hex string
+    char md5String[33];
+    for (int i = 0; i < 16; i++)
+        sprintf(&md5String[i * 2], "%02x", result[i]);
+    md5String[32] = '\0';
+
+    Serial.printf("Expected MD5: %s\n", this->otaMD5.c_str());
+    Serial.printf("Actual   MD5: %s\n", md5String);
+
+    if (this->otaMD5.equalsIgnoreCase(md5String)) {
+        Serial.println("MD5 verified, finalizing OTA...");
+
+        if (!Update.end()) {
+            Serial.printf("OTA update failed: %s\n", Update.errorString());
+            return false;
+            }
+
+        if (Update.isFinished()) {
+            Serial.println("OTA update complete, restarting...");
+            ESP.restart();
+            return true;
+            }
+        else {
+            Serial.println("OTA update not finished properly");
+            return false;
+            }
+        }
+    else {
+        Serial.println("MD5 mismatch! Aborting OTA.");
+        Update.abort();
+        return false;
+        }
+    //
+    return true;
+    }
+
+
+// ----------------------------------------------------------------------------
