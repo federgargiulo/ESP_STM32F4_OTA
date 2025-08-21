@@ -115,14 +115,17 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
 // --- OTA with MD5 check ---
 bool RequestsHandler::performOTA()
     {
-    WiFiClient client;
+    WiFiClientSecure client;
+    client.setInsecure(); // for testing only, later use proper certificate pinning
+    // WiFiClient client;
     HTTPClient http;
 
-    Serial.printf("Starting OTA from: %s\n", this->otaURL.c_str());
+    Serial.printf("Starting OTA from: '%s'\n", this->otaURL.c_str());
     http.begin(client, this->otaURL.c_str());
     String authHeader = "Bearer " + this->authToken;
     Serial.printf("[D] Authorization: %s\n", authHeader.c_str());
     http.addHeader("Authorization", authHeader);
+    http.addHeader("Content-Type", ""); // prevent automatic Content-Type header
 
     int httpCode = http.GET();
     if (httpCode != HTTP_CODE_OK) {

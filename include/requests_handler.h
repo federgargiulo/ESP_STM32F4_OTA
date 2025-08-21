@@ -2,6 +2,7 @@
 #define _NETWORK_HANDLER_H
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <EventManager.h>
