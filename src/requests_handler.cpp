@@ -156,6 +156,8 @@ bool RequestsHandler::performOTA()
     uint8_t buff[1024];
     size_t written = 0;
 
+    Serial.println("Starting OTA update...");
+
     while (http.connected() && written < (size_t)contentLength) {
         size_t available = stream->available();
         if (available) {

@@ -58,7 +58,8 @@ void checkResetWiFiCredentialsButton()
 // ----------------------------------------------------------------------------
 
 
-String getWMParam(String name) {
+String getWMParam(String name)
+    {
     //read parameter from server, for custom input
     String value;
     if (wm.server->hasArg(name))
@@ -70,7 +71,8 @@ String getWMParam(String name) {
 // ----------------------------------------------------------------------------
 
 
-void wifiManagerSaveCustomParamsCallback() {
+void wifiManagerSaveCustomParamsCallback()
+    {
     Serial.println("[CALLBACK] saveParamCallback fired");
     Serial.println("PARAM input_deviceid = " + getWMParam("input_deviceid"));
     Serial.println("PARAM input_secret = " + getWMParam("input_secret"));
@@ -116,6 +118,9 @@ void eventListener(int eventClass, int eventCode)
     // Serial.printf("[eventListener] eventClass: %d, eventCode: %d\n", eventClass, eventCode);
     bool success;
     //
+    // String testBuffer;
+    // uint32_t bytesWritten = 0;
+    //
     switch (eventCode)
         {
         case EVT_BOOT_COMPLETE:
@@ -138,6 +143,8 @@ void eventListener(int eventClass, int eventCode)
             //
             //
         case EVT_INIT_STORAGE_SUCCESS:
+            //
+
             // storage initialized successfully, requests to connect to wifi
             eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_INIT_WIFI);
             // sets status led as blinking green
@@ -300,7 +307,7 @@ void setup()
     //
     storage.attachEventManager(&eventManager);
     //
-    delay(4000);
+    delay(4000); // JUST FOR DEBUG - TO BE REMOVED IN PRODUCTION
     Serial.begin(115200);
     unsigned long start = millis();
     while (!Serial && (millis() - start) < 5000)
@@ -321,28 +328,17 @@ void setup()
 // ----------------------------------------------------------------------------
 
 
-void loop() {
-    // now = millis();
-
-    ws2812fx.service();
-    eventManager.processEvent();
-
-    wm.process();
+void loop()
+    {
     //
-    // statusLed.update();
-
-    // if (now - last_change > TIMER_MS) {
-    //     ws2812fx.setMode((ws2812fx.getMode() + 1) % ws2812fx.getModeCount());
-    //     last_change = now;
-    //     }
-
-    // static uint32_t last_print_time = 0;
-    // if (millis() - last_print_time > 60000) {
-    //     size_t freeKB = (LittleFS.totalBytes() - LittleFS.usedBytes()) / 1024;
-    //     Serial.printf("Running... LittleFS Free: %d KB\n", freeKB);
-    //     last_print_time = millis();
-    //     }
-    // delay(100);
+    // triggers ws2812 led update
+    ws2812fx.service();
+    //
+    // triggers event manager update
+    eventManager.processEvent();
+    //
+    // updates wifi manager
+    wm.process();
     }
 
 

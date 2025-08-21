@@ -1,6 +1,254 @@
 #include "storage_handler.h"
 
 
+bool StorageHandler::begin()
+    {
+    // this->eventManager->queueEvent(EventManager::kEventUser0, STORAGE_INIT_START);
+    // Initialize LittleFS
+    if (!LittleFS.begin(true))
+        {
+        Serial.println("❌ ERROR: LittleFS init failed");
+        return false;
+        }
+    Serial.println("✅ LittleFS initialized");
+
+    // Open or create the backend file
+
+    // --- forced removal of storage file
+    // if (LittleFS.exists(STORAGE_FILENAME)) {
+    //     LittleFS.remove(STORAGE_FILENAME);
+    //     Serial.println("🗑️ Old storage file removed");
+    //     }
+
+    // storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
+    File storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
+    if (!storageFile || !storageFile.size()) {
+        Serial.println("⚠️ Storage file not found. Creating new one...");
+        // if (LittleFS.exists(STORAGE_FILENAME)) {
+        //     LittleFS.remove(STORAGE_FILENAME);
+        //     Serial.println("🗑️ Old storage file removed");
+        //     }
+        storageFile = LittleFS.open(STORAGE_FILENAME, "w");
+        if (storageFile) {
+            // Pre-allocate 1MB
+            Serial.printf("seeking at %d\n", STORAGE_SECTORS * SECTOR_SIZE - 1);
+            storageFile.seek(STORAGE_SECTORS * SECTOR_SIZE - 1);
+            storageFile.write(0x00);
+            storageFile.close();
+            // Reopen for R/W
+            storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
+            }
+        }
+
+    if (!storageFile)
+        {
+        Serial.println("❌ ERROR: Failed to create/open storage file");
+        return false;
+        }
+
+    Serial.printf("👉 Storage file size: %d bytes\n", storageFile.size());
+
+    // Check if already formatted as FAT16 (check sector 0 + partition)
+    uint8_t testBuf[512];
+    storageFile.seek(0);
+    storageFile.read(testBuf, 512);
+
+    // Check if already formatted
+    // bool isFormatted = _isValidFAT16(storageFile);
+    bool isFormatted = false;
+    storageFile.close();
+    if (!isFormatted) {
+        Serial.println("⚠️  No valid FAT16 found. Formatting...");
+        _formatStorageAsFAT16();
+        Serial.println("✅ Formatting complete.");
+        }
+    else
+        Serial.println("👉 Valid FAT16 volume detected. Skipping format.");
+
+
+    String testBuffer = "this is just a test! Hello world!!";
+    uint32_t bytesWritten = 0;
+    writeFile(storageFile, "HELLO   TXT", (uint8_t*)testBuffer.c_str(), testBuffer.length(), &bytesWritten);
+    Serial.printf("@@@ written test file with size %d on storage\n", bytesWritten);
+
+    // Setup MSC callbacks
+    MSC.vendorID("ESP32-S3");
+    MSC.productID("FAT16-MSC");
+    MSC.productRevision("1.0");
+    MSC.onRead(StorageHandler::_onRead);
+    MSC.onWrite(StorageHandler::_onWrite);
+    MSC.mediaPresent(true);
+    MSC.onStartStop(StorageHandler::_onStartStop);
+
+    if (!MSC.begin(STORAGE_SECTORS, SECTOR_SIZE))
+        {
+        Serial.println("❌ ERROR: MSC init failed");
+        // storageFile.close();
+        return false;
+        }
+
+    Serial.println("🔧 USB MSC starting...");
+    delay(500);
+    USB.begin();
+    Serial.println("✅ USB MSC Ready! Plug into PC to access FAT16 drive.");
+    Serial.printf("Size: %d KB (%d sectors)\n", STORAGE_SIZE_KB, STORAGE_SECTORS);
+
+    return true;
+    }
+
+
+
+bool StorageHandler::writeFile(File storageFile, const char* filename83, const uint8_t* buf, size_t len, uint32_t* outFileSize)
+    {
+    // File storageFile = LittleFS.open(STORAGE_FILENAME, "w");
+    //
+    uint8_t sector[SECTOR_SIZE];
+    // uint32_t fatStart = 1;                   // adjust for your BPB
+    // uint32_t rootDirStart = /* root dir LBA */;
+    uint32_t rootDirSectors = (maxRootEntries * 32) / SECTOR_SIZE;
+    // uint32_t dataStart = /* LBA where cluster 2 begins */;
+
+    uint32_t firstCluster = 0;
+    uint32_t lastCluster = 0;
+    uint32_t fileSize = 0;
+
+    // --- Step 1: find dir entry (existing or free) ---
+    uint32_t dirSector = 0;
+    int entryOffset = -1;
+    bool foundExisting = false;
+    uint16_t oldFirstCluster = 0;
+
+    for (uint32_t s = 0; s < rootDirSectors; s++)
+        {
+        _readBlock(storageFile, rootDirStart + s, sector);
+        for (int i = 0; i < SECTOR_SIZE; i += 32)
+            {
+            if (sector[i] == 0x00)
+                { // free entry (never used)
+                if (entryOffset == -1)
+                    {
+                    dirSector = s;
+                    entryOffset = i;
+                    }
+                break; // rest are empty
+                }
+            if (sector[i] != 0xE5)
+                {
+                if (memcmp(&sector[i], filename83, 11) == 0)
+                    {
+                    dirSector = s;
+                    entryOffset = i;
+                    foundExisting = true;
+                    oldFirstCluster = *(uint16_t*)&sector[i + 26];
+                    break;
+                    }
+                }
+            }
+        if (entryOffset != -1) break;
+        }
+
+    if (entryOffset == -1) {
+        Serial.println("No free dir entry");
+        // storageFile.close();
+        return false;
+        }
+
+    // --- Step 2: cleanup old clusters if overwriting ---
+    if (foundExisting && oldFirstCluster >= 2)
+        {
+        uint16_t cl = oldFirstCluster;
+        while (cl < 0xFFF8)
+            {
+            uint32_t fatSector = fatStart + (cl * 2) / SECTOR_SIZE;
+            uint32_t offset = (cl * 2) % SECTOR_SIZE;
+            _readBlock(storageFile, fatSector, sector);
+            uint16_t next = *(uint16_t*)&sector[offset];
+            *(uint16_t*)&sector[offset] = 0x0000; // free
+            _writeBlock(storageFile, fatSector, sector);
+            if (next < 2 || next >= 0xFFF8) break;
+            cl = next;
+            }
+        }
+
+    // --- Step 3: write new data ---
+    size_t pos = 0;
+    while (pos < len)
+        {
+        // find free cluster
+        uint32_t freeCluster = 0;
+        for (uint32_t cl = 2; cl < 0xFFF0; cl++)
+            {
+            uint32_t fatSector = fatStart + (cl * 2) / SECTOR_SIZE;
+            uint32_t offset = (cl * 2) % SECTOR_SIZE;
+            _readBlock(storageFile, fatSector, sector);
+            uint16_t val = *(uint16_t*)&sector[offset];
+            if (val == 0x0000)
+                {
+                freeCluster = cl;
+                *(uint16_t*)&sector[offset] = 0xFFFF; // mark end
+                _writeBlock(storageFile, fatSector, sector);
+                break;
+                }
+            }
+        if (freeCluster == 0)
+            {
+            Serial.println("No free clusters");
+            return false;
+            }
+
+        // link previous cluster if needed
+        if (lastCluster != 0)
+            {
+            uint32_t fatSector = fatStart + (lastCluster * 2) / SECTOR_SIZE;
+            uint32_t offset = (lastCluster * 2) % SECTOR_SIZE;
+            _readBlock(storageFile, fatSector, sector);
+            *(uint16_t*)&sector[offset] = freeCluster;
+            _writeBlock(storageFile, fatSector, sector);
+            }
+
+        // copy up to 512B
+        size_t chunk = (len - pos > SECTOR_SIZE) ? SECTOR_SIZE : (len - pos);
+        memset(sector, 0, SECTOR_SIZE);
+        memcpy(sector, buf + pos, chunk);
+        pos += chunk;
+
+        // write data block (cluster = 1 sector here)
+        // uint32_t sectorIndex = dataStart + (freeCluster - 2);
+        uint32_t sectorIndex = DATA_START_SECTOR + (freeCluster - 2);
+        _writeBlock(storageFile, sectorIndex, sector);
+
+        if (firstCluster == 0) firstCluster = freeCluster;
+        lastCluster = freeCluster;
+
+        fileSize += chunk;
+        }
+
+    if (firstCluster == 0)
+        {
+        Serial.println("No data written");
+        return false;
+        }
+
+    // --- Step 4: update directory entry ---
+    _readBlock(storageFile, rootDirStart + dirSector, sector);
+
+    memset(&sector[entryOffset], 0, 32);
+    memcpy(&sector[entryOffset], filename83, 11); // filename
+    sector[entryOffset + 11] = 0x20;              // archive attr
+    *(uint16_t*)&sector[entryOffset + 26] = (uint16_t)firstCluster;
+    *(uint32_t*)&sector[entryOffset + 28] = fileSize;
+
+    _writeBlock(storageFile, rootDirStart + dirSector, sector);
+
+    if (outFileSize) *outFileSize = fileSize;
+
+    // storageFile.close();
+
+    Serial.printf("File %s %s (%u bytes)\n", filename83, foundExisting ? "overwritten" : "created", fileSize);
+    return true;
+    }
+
+
 
 // Callback for read operation
 int32_t StorageHandler::_onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize)
@@ -191,7 +439,8 @@ void StorageHandler::_formatStorageAsFAT16() {
     }
 
 
-bool StorageHandler::_isValidFAT16(File storageFile) {
+bool StorageHandler::_isValidFAT16(File storageFile)
+    {
     if (!storageFile) return false;
     uint8_t buf[512];
     storageFile.seek(0);
@@ -202,86 +451,67 @@ bool StorageHandler::_isValidFAT16(File storageFile) {
     }
 
 
-bool StorageHandler::begin() {
-    // this->eventManager->queueEvent(EventManager::kEventUser0, STORAGE_INIT_START);
-    // Initialize LittleFS
-    if (!LittleFS.begin(true)) {
-        Serial.println("❌ ERROR: LittleFS init failed");
-        return false;
-        }
-    Serial.println("✅ LittleFS initialized");
-
-    // Open or create the backend file
-
-    // --- forced removal of storage file
-    // if (LittleFS.exists(STORAGE_FILENAME)) {
-    //     LittleFS.remove(STORAGE_FILENAME);
-    //     Serial.println("🗑️ Old storage file removed");
-    //     }
-
-    // storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
-    File storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
-    if (!storageFile || !storageFile.size()) {
-        Serial.println("⚠️ Storage file not found. Creating new one...");
-        // if (LittleFS.exists(STORAGE_FILENAME)) {
-        //     LittleFS.remove(STORAGE_FILENAME);
-        //     Serial.println("🗑️ Old storage file removed");
-        //     }
-        storageFile = LittleFS.open(STORAGE_FILENAME, "w");
-        if (storageFile) {
-            // Pre-allocate 1MB
-            Serial.printf("seeking at %d\n", STORAGE_SECTORS * SECTOR_SIZE - 1);
-            storageFile.seek(STORAGE_SECTORS * SECTOR_SIZE - 1);
-            storageFile.write(0x00);
-            storageFile.close();
-            // Reopen for R/W
-            storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
-            }
-        }
-
-    if (!storageFile) {
-        Serial.println("❌ ERROR: Failed to create/open storage file");
-        return false;
-        }
-
-    Serial.printf("👉 Storage file size: %d bytes\n", storageFile.size());
-
-    // Check if already formatted as FAT16 (check sector 0 + partition)
-    uint8_t testBuf[512];
-    storageFile.seek(0);
-    storageFile.read(testBuf, 512);
-
-    // Check if already formatted
-    bool isFormatted = _isValidFAT16(storageFile);
-    storageFile.close();
-    if (!isFormatted) {
-        Serial.println("⚠️  No valid FAT16 found. Formatting...");
-        _formatStorageAsFAT16();
-        Serial.println("✅ Formatting complete.");
-        }
-    else
-        Serial.println("👉 Valid FAT16 volume detected. Skipping format.");
-
-    // Setup MSC callbacks
-    MSC.vendorID("ESP32-S3");
-    MSC.productID("FAT16-MSC");
-    MSC.productRevision("1.0");
-    MSC.onRead(StorageHandler::_onRead);
-    MSC.onWrite(StorageHandler::_onWrite);
-    MSC.mediaPresent(true);
-    MSC.onStartStop(StorageHandler::_onStartStop);
-
-    if (!MSC.begin(STORAGE_SECTORS, SECTOR_SIZE)) {
-        Serial.println("❌ ERROR: MSC init failed");
-        // storageFile.close();
-        return false;
-        }
-
-    Serial.println("🔧 USB MSC starting...");
-    delay(500);
-    USB.begin();
-    Serial.println("✅ USB MSC Ready! Plug into PC to access FAT16 drive.");
-    Serial.printf("Size: %d KB (%d sectors)\n", STORAGE_SIZE_KB, STORAGE_SECTORS);
-
-    return true;
+uint32_t StorageHandler::_fatRead(File storageFile, uint32_t cluster)
+    {
+    uint8_t buf[SECTOR_SIZE];
+    uint32_t fatSector = fatStart + (cluster * 4) / SECTOR_SIZE;
+    uint32_t offset = (cluster * 4) % SECTOR_SIZE;
+    _readBlock(storageFile, fatSector, buf);
+    return *(uint32_t*)&buf[offset];
     }
+
+
+void StorageHandler::_fatWrite(File storageFile, uint32_t cluster, uint32_t value)
+    {
+    uint8_t buf[SECTOR_SIZE];
+    uint32_t fatSector = fatStart + (cluster * 4) / SECTOR_SIZE;
+    uint32_t offset = (cluster * 4) % SECTOR_SIZE;
+    _readBlock(storageFile, fatSector, buf);
+    *(uint32_t*)&buf[offset] = value;
+    _writeBlock(storageFile, fatSector, buf);
+
+    // Mirror second FAT if present
+    if (sectorsPerFAT > 1)
+        _writeBlock(storageFile, fatSector + sectorsPerFAT, buf);
+    }
+
+
+uint32_t StorageHandler::_findFreeCluster(File storageFile)
+    {
+    uint8_t buf[SECTOR_SIZE];
+    for (uint32_t cl = 2; cl < 0xFFF0; cl++)
+        {
+        uint32_t fatSector = fatStart + (cl * 4) / SECTOR_SIZE;
+        uint32_t offset = (cl * 4) % SECTOR_SIZE;
+        _readBlock(storageFile, fatSector, buf);
+        uint32_t val = *(uint32_t*)&buf[offset];
+        if (val == 0) return cl;
+        }
+    return 0;
+    }
+
+
+bool StorageHandler::_readBlock(File storageFile, uint32_t lba, uint8_t* buffer)
+    {
+    if (!storageFile) return false;
+    size_t offset = lba * 512;
+
+    if (!storageFile.seek(offset, SeekSet)) return false;
+    size_t r = storageFile.read(buffer, 512);
+
+    return (r == 512);
+    }
+
+// write one 512-byte sector from buffer
+bool StorageHandler::_writeBlock(File storageFile, uint32_t lba, const uint8_t* buffer)
+    {
+    if (!storageFile) return false;
+    size_t offset = lba * 512;
+
+    if (!storageFile.seek(offset, SeekSet)) return false;
+    size_t w = storageFile.write(buffer, 512);
+    storageFile.flush();  // ensure data is persisted
+
+    return (w == 512);
+    }
+
