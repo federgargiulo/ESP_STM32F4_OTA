@@ -15,6 +15,8 @@
 class UartHandler
 	{
 	public:
+		UartHandler() { this->initialized = 0; }
+		//
 		void begin(HardwareSerial* serial);
 		void setMutexPtr(uint8_t* mutex_ptr) { this->mutex_ptr = mutex_ptr; }
 		//
@@ -36,6 +38,7 @@ class UartHandler
 		char            rxBuffer[SERIAL_RX_BUFFER_SIZE];
 		uint16_t        rxBufferPtr;
 		byte			reading;
+		byte			initialized;
 		char* bufferTokens[8];
 		//
 		uint8_t* mutex_ptr;

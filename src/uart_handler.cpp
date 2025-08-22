@@ -7,6 +7,7 @@ void UartHandler::begin(HardwareSerial* serial)
 	{
 	this->serial = serial;
 	this->reading = 0;
+	this->initialized = 1;
 	}
 
 
@@ -15,6 +16,9 @@ void UartHandler::begin(HardwareSerial* serial)
 
 void UartHandler::doReceive()
 	{
+	if (!this->initialized)
+		return;
+	//
 	// exits if mutex is locked
 	//if(*(this->mutex_ptr) == 1)
 	//	return;
