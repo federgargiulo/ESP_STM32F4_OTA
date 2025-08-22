@@ -54,8 +54,8 @@ bool StorageHandler::begin()
     storageFile.read(testBuf, 512);
 
     // Check if already formatted
-    // bool isFormatted = _isValidFAT16(storageFile);
-    bool isFormatted = false;
+    bool isFormatted = _isValidFAT16(storageFile);
+    // bool isFormatted = false;
     storageFile.close();
     if (!isFormatted) {
         Serial.println("⚠️  No valid FAT16 found. Formatting...");
@@ -66,10 +66,12 @@ bool StorageHandler::begin()
         Serial.println("👉 Valid FAT16 volume detected. Skipping format.");
 
 
-    String testBuffer = "this is just a test! Hello world!!";
-    uint32_t bytesWritten = 0;
-    writeFile(storageFile, "HELLO   TXT", (uint8_t*)testBuffer.c_str(), testBuffer.length(), &bytesWritten);
-    Serial.printf("@@@ written test file with size %d on storage\n", bytesWritten);
+    // ---- FAT16 file creation test
+    // String testBuffer = "this is just a test! Hello world!!";
+    // uint32_t bytesWritten = 0;
+    // writeFile(storageFile, "HELLO   TXT", (uint8_t*)testBuffer.c_str(), testBuffer.length(), &bytesWritten);
+    // Serial.printf("@@@ written test file with size %d on storage\n", bytesWritten);
+    // ----
 
     // Setup MSC callbacks
     MSC.vendorID("ESP32-S3");

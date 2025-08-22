@@ -13,5 +13,12 @@
 
 #define RESET_CREDENTIALS_BUTTON_PIN    40
 
+#define UART_TX_GPIO                    1   // 17
+#define UART_RX_GPIO                    2   // 16
+#define UART_BAUDRATE                   115200
+#define UART_MODE                       SERIAL_8N1
+#define UART_PROTOCOL_SOL_CHAR          0x02
+#define UART_PROTOCOL_EOL_CHAR          0x03
+
 
 #endif

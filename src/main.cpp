@@ -8,6 +8,7 @@
 #include "custom_event_codes.h"
 #include "storage_handler.h"
 #include "requests_handler.h"
+#include "uart_handler.h"
 
 // --- onboard WS2812 rgb led handling
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -15,6 +16,7 @@ WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
 EventManager eventManager;
 StorageHandler storage;
 RequestsHandler requests;
+UartHandler uartHandler;
 
 // Preferences preferences;
 
@@ -34,6 +36,25 @@ WiFiManagerParameter custom_html; // global param ( for non blocking w params )
 // char* custom_html_code;
 
 Preferences prefs;
+
+hw_timer_t* msec_timer;
+
+HardwareSerial commUart(1);
+
+
+uint32_t next_uart_write_time = 0;
+
+// ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+
+
+void IRAM_ATTR msecTimerCallback()
+    {
+    // Perform your millisecond-timed task here
+    uartHandler.doReceive();
+    // Serial.println(".");
+    }
+
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
@@ -108,6 +129,29 @@ void configureWiFiManager()
 // ----------------------------------------------------------------------------
 
 
+void uartMessageHandler(char** tokens, int tokenCount)
+    {
+    if (tokenCount != 2)
+        return;
+    //
+    char* topic = tokens[0];
+    char* payload = tokens[1];
+    //logger.blank();
+    uint16_t length = strlen(payload);
+    // logger.debugv("Received UART message (length: %d): %s", length, topic);
+
+    if (length <= 0)
+        return;
+    //
+    // char* payload_buffer_ptr = payload_buffer;
+    // for (int i = 0;i < length;i++)
+    //     {
+    //     *payload_buffer_ptr = (char)payload[i];
+    //     payload_buffer_ptr++;
+    //     *payload_buffer_ptr = '\0';
+    //     }
+    //
+    }
 
 
 // ----------------------------------------------------------------------------
@@ -305,6 +349,7 @@ void setup()
     ws2812fx.setMode(FX_MODE_STATIC);
     ws2812fx.start();
     //
+    //
     storage.attachEventManager(&eventManager);
     //
     delay(4000); // JUST FOR DEBUG - TO BE REMOVED IN PRODUCTION
@@ -316,6 +361,21 @@ void setup()
     Serial.println("\nESP32-S3 USB MSC with Pre-formatted FAT16");
     //
     checkResetWiFiCredentialsButton();
+    //
+    commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
+    uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
+    // uartHandler.setTokenCharSeparators("|");
+    uartHandler.setMessageHandler(uartMessageHandler);
+    // uartHandler.setMutexPtr(&serialMutex);
+    uartHandler.begin(&commUart);
+    //
+    // starts uart timer
+    msec_timer = timerBegin(1000000); // Set timer frequency to 1Mhz
+    timerAttachInterrupt(msec_timer, &msecTimerCallback); // Attach interrupt
+    // sets alarm to run callback function every second (value in microseconds).
+    // Repeat the alarm (third parameter) with unlimited count = 0 (fourth parameter).
+    timerAlarm(msec_timer, 10000, true, 0);
+    //
     //
     prefs.begin("config", false);
     configureWiFiManager();
@@ -330,6 +390,15 @@ void setup()
 
 void loop()
     {
+    /*
+    uint32_t now = millis();
+    if (now > next_uart_write_time)
+        {
+        next_uart_write_time = now + 1000;
+        uartHandler.sendMessage("Hello world!");
+        }
+    */
+
     //
     // triggers ws2812 led update
     ws2812fx.service();
