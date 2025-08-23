@@ -4,10 +4,7 @@
 // -----------------------------------------------------------------------------
 
 #include <Arduino.h>
-
-// -----------------------------------------------------------------------------
-
-#define SERIAL_RX_BUFFER_SIZE	1024
+#include "defines.h"
 
 // -----------------------------------------------------------------------------
 
@@ -25,28 +22,33 @@ class UartHandler
 		void sendMessage(const char* message);
 		//
 		void setPacketDelimiterChars(char start_of_packet_char, char end_of_packet_char) { this->start_of_packet_char = start_of_packet_char; this->end_of_packet_char = end_of_packet_char; }
-		//void setTokenCharSeparator(char separator) { this->separator_char = separator; }
+		void setPacketTerminationChar(char termination_char) { this->packet_termination_char = termination_char; }
 		void setTokenCharSeparators(char* separators) { strcpy(this->separator_chars, separators); }
-		//void setMessageHandler(void (* onMessageCallback)(String*, int)) { this->onMessageCallback = onMessageCallback; }
 		void setMessageHandler(void (*onMessageCallback)(char**, int)) { this->onMessageCallback = onMessageCallback; }
 		//
 	private:
 		HardwareSerial* serial;
 		char            start_of_packet_char;
 		char            end_of_packet_char;
+		char            packet_termination_char;
 		char            separator_chars[8];
-		char            rxBuffer[SERIAL_RX_BUFFER_SIZE];
+		char            rxBuffer[UART_RX_BUFFER_SIZE];
 		uint16_t        rxBufferPtr;
+		char            txBuffer[UART_TX_BUFFER_SIZE];
+		uint16_t        packetLength;
 		byte			reading;
 		byte			initialized;
 		char* bufferTokens[8];
 		//
 		uint8_t* mutex_ptr;
 		//
-		void processLine();
+		void _processIncomingPacket();
 		void (*onMessageCallback)(char**, int);
 		//
-		uint8_t charStringSplit(char* input, char* separators, char** tokens);
+		uint8_t _charStringSplit(char* input, char* separators, char** tokens);
+		//
+		uint8_t _computeChecksum(const char* source, uint16_t length);
+		bool _validatePacketChecksum();
 	};
 
 

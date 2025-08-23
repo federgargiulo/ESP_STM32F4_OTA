@@ -34,7 +34,8 @@ void UartHandler::doReceive()
 			{
 			if (inByte == this->start_of_packet_char) // received start of message
 				{
-				this->reading = 1;
+				this->reading = 1;	// marks state as "reading"
+				this->packetLength = 0; // resets packet length counter
 				this->rxBuffer[0] = '\0';
 				this->rxBufferPtr = 0;
 				}
@@ -44,13 +45,14 @@ void UartHandler::doReceive()
 			if (inByte == this->end_of_packet_char) // received end of message character
 				{
 				this->reading = 0;
-				this->processLine();
+				this->_processIncomingPacket();
 				}
 			else
 				{
 				this->rxBuffer[this->rxBufferPtr] = inByte; // appends message character at end of buffer
-				if (this->rxBufferPtr < (SERIAL_RX_BUFFER_SIZE - 1))
+				if (this->rxBufferPtr < (UART_RX_BUFFER_SIZE - 1))
 					this->rxBufferPtr++;
+				this->packetLength++; // increases packet length counter
 				}
 			}
 		}
@@ -61,14 +63,21 @@ void UartHandler::doReceive()
 
 
 
-void UartHandler::processLine()
+void UartHandler::_processIncomingPacket()
 	{
 	/*Serial.print("[UartHandler] received line: ");
 	Serial.println(this->rxBuffer);*/
-	// splits message in tokens
-	int tokenCount = this->charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
-	// then calls message handler callback
-	this->onMessageCallback(this->bufferTokens, tokenCount);
+	if (this->_validatePacketChecksum())
+		{
+		// packet checksum is valid, overwriting checksum byte with end-of-string ('\0')
+		this->rxBuffer[this->packetLength - 1] = '\0';
+		this->packetLength--;
+		//
+		// splits message in tokens
+		int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
+		// then calls external message handler callback
+		this->onMessageCallback(this->bufferTokens, tokenCount);
+		}
 	}
 
 
@@ -76,14 +85,29 @@ void UartHandler::processLine()
 // -----------------------------------------------------------------------------
 
 
-void UartHandler::sendMessage(const char* message)
+void UartHandler::sendMessage(const char* payload)
 	{
-	// Serial.print("[UartHandler::sendMessage]: '");
-	// Serial.print(message);
-	// Serial.println("'");
+	// encapsulates a message to send
+	// format:
+	//		[0] : this->start_of_packet_char
+	//		[1] : length, in bytes, of message payload (including termination char)
+	//		[..]: message payload (including termination char)
+	//		[]  : message checksum
+	//		[]  : this->end_of_packet_char
 	//
+	// writes start_of_packet_char on uart
 	this->serial->write(this->start_of_packet_char);
-	this->serial->print(message);
+	//
+	// writes message payload and termination char in tx buffer, getting the total length
+	uint8_t payloadLength = sprintf(this->txBuffer + 1, "%s%c", payload, this->packet_termination_char);
+	// writes total payload length in byte 0
+	this->txBuffer[0] = payloadLength;
+	// stores checksum after payload
+	this->txBuffer[payloadLength + 1] = this->_computeChecksum(this->txBuffer + 1, payloadLength);
+	//
+	// writes payload on uart (including extra byte of checksum)
+	this->serial->write(this->txBuffer, payloadLength + 1);
+	// writes end_of_packet_char on uart
 	this->serial->write(this->end_of_packet_char);
 	}
 
@@ -91,7 +115,7 @@ void UartHandler::sendMessage(const char* message)
 // -----------------------------------------------------------------------------
 
 
-uint8_t UartHandler::charStringSplit(char* input, char* separators, char** tokens)
+uint8_t UartHandler::_charStringSplit(char* input, char* separators, char** tokens)
 	{
 	//char str[] ="CMD|TEST|ARGUMENT|1";
 	Serial.print("INPUT string: ");
@@ -112,3 +136,37 @@ uint8_t UartHandler::charStringSplit(char* input, char* separators, char** token
 
 
 // -----------------------------------------------------------------------------
+
+
+uint8_t UartHandler::_computeChecksum(const char* source, uint16_t length)
+	{
+	uint8_t csum = 0;
+	//
+	for (uint16_t i = 0; i < length; i++)
+		csum = (csum + source[i]) % 256;// prima era 0xFF;
+	//
+	// ???
+	if ((csum == 0) || (csum == 2) || (csum == 3))
+		csum += 10;
+	//
+	return csum;
+	}
+
+
+// -----------------------------------------------------------------------------
+
+
+bool UartHandler::_validatePacketChecksum()
+	{
+	// valid packet length must be at least 2 bytes (data + 1 byte of checksum)
+	if (this->packetLength < 2)
+		return false;
+	//
+	// computes incoming packet checksum
+	// NOTE: packetLength includes also the last byte (checksum) 
+	return (this->rxBuffer[this->packetLength - 1] == this->_computeChecksum(this->rxBuffer, this->packetLength - 1));
+	}
+
+
+// -----------------------------------------------------------------------------
+

@@ -52,7 +52,6 @@ void IRAM_ATTR msecTimerCallback()
     {
     // Perform your millisecond-timed task here
     uartHandler.doReceive();
-    // Serial.println(".");
     }
 
 
@@ -131,26 +130,20 @@ void configureWiFiManager()
 
 void uartMessageHandler(char** tokens, int tokenCount)
     {
-    if (tokenCount != 2)
-        return;
+    // TODO: handle incoming uart messages here
     //
-    char* topic = tokens[0];
-    char* payload = tokens[1];
-    //logger.blank();
-    uint16_t length = strlen(payload);
-    // logger.debugv("Received UART message (length: %d): %s", length, topic);
-
-    if (length <= 0)
-        return;
+    // this callback will be called once receiving a valid packet from uart
+    // parameters:
+    //      tokens: array of char* of the already splitted tokens
+    //      tokenCount: number of available tokens
     //
-    // char* payload_buffer_ptr = payload_buffer;
-    // for (int i = 0;i < length;i++)
-    //     {
-    //     *payload_buffer_ptr = (char)payload[i];
-    //     payload_buffer_ptr++;
-    //     *payload_buffer_ptr = '\0';
-    //     }
-    //
+    // === EXAMPLE CODE
+    if (strcmp(tokens[0], "CONS") == 0)
+        {
+        // TODO: write a ProtocolHandler class to handle application-specific protocol handling
+        // this class must have a pointer to EventManager, and its methods must push events on the event bus
+        // protocolHandler.handleConsumeTime(tokens, tokenCount);
+        }
     }
 
 
@@ -364,9 +357,9 @@ void setup()
     //
     commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
     uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
-    // uartHandler.setTokenCharSeparators("|");
+    uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
+    uartHandler.setTokenCharSeparators(UART_PROTOCOL_SEPARATOR_CHARS);
     uartHandler.setMessageHandler(uartMessageHandler);
-    // uartHandler.setMutexPtr(&serialMutex);
     uartHandler.begin(&commUart);
     //
     // starts uart timer
