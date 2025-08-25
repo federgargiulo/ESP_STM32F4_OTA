@@ -8,6 +8,7 @@ void RequestsHandler::begin(EventManager* eventManager)
     {
     this->eventManager = eventManager;
     this->authToken = "";
+    this->storageHandler = nullptr;
     }
 
 
@@ -97,6 +98,17 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
                     JsonObject ota = item["ota"];
                     this->otaURL = ota["url"].as<String>();
                     this->otaMD5 = ota["md5"].as<String>();
+                    
+                    // parse usb_firmware section
+                    JsonObject usbFw = item["usb_firmware"];
+                    if (usbFw) {
+                        this->usbFirmwareVersion = usbFw["version"].as<String>();
+                        this->usbFirmwareFilename = usbFw["filename"].as<String>();
+                        this->usbFirmwareURL = usbFw["url"].as<String>();
+                        this->usbFirmwareMD5 = usbFw["md5"].as<String>();
+                        Serial.printf("📦 USB Firmware found: %s v%s\n", 
+                                    this->usbFirmwareFilename.c_str(), this->usbFirmwareVersion.c_str());
+                    }
                     //
                     return true;
                     }
@@ -107,6 +119,39 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
     //
     return false;
     }
+
+
+// ----------------------------------------------------------------------------
+
+
+bool RequestsHandler::checkUSBFirmwareUpdate()
+    {
+    if (this->usbFirmwareVersion.isEmpty()) {
+        Serial.println("📦 No USB firmware info in manifest");
+        return false;
+    }
+    
+    if (!this->storageHandler) {
+        Serial.println("❌ StorageHandler not attached");
+        return false;
+    }
+    
+    // Read current USB firmware version from VERSION.TXT in USB storage
+    String currentVersion = "";
+    this->storageHandler->readFileFromUSB("VERSIONTXT", currentVersion);
+    
+    Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\n", 
+                  currentVersion.c_str(), this->usbFirmwareVersion.c_str());
+    
+    if (currentVersion.isEmpty() || !currentVersion.equals(this->usbFirmwareVersion)) {
+        Serial.println("📦 USB firmware update available!");
+        return true;
+    }
+    else {
+        Serial.println("📦 USB firmware already up-to-date");
+        return false;
+    }
+}
 
 
 // ----------------------------------------------------------------------------
@@ -215,6 +260,99 @@ bool RequestsHandler::performOTA()
         }
     //
     return true;
+    }
+
+
+// ----------------------------------------------------------------------------
+
+
+bool RequestsHandler::downloadUSBFirmware()
+    {
+    if (this->usbFirmwareURL.isEmpty() || !this->storageHandler) {
+        Serial.println("❌ USB firmware URL or StorageHandler not available");
+        return false;
+    }
+    
+    Serial.printf("📥 Starting USB firmware download from: %s\n", this->usbFirmwareURL.c_str());
+    
+    HTTPClient http;
+    http.begin(this->usbFirmwareURL.c_str());
+    String authHeader = "Bearer " + this->authToken;
+    http.addHeader("Authorization", authHeader);
+    
+    int responseCode = http.GET();
+    if (responseCode != HTTP_CODE_OK) {
+        Serial.printf("❌ USB firmware download failed, HTTP code: %d\n", responseCode);
+        http.end();
+        return false;
+    }
+    
+    int contentLength = http.getSize();
+    if (contentLength <= 0) {
+        Serial.println("❌ Invalid Content-Length for USB firmware");
+        http.end();
+        return false;
+    }
+    
+    Serial.printf("📦 USB firmware size: %d bytes\n", contentLength);
+    
+    // Prepare buffer for file data
+    uint8_t* buffer = (uint8_t*)malloc(contentLength);
+    if (!buffer) {
+        Serial.println("❌ Failed to allocate memory for USB firmware");
+        http.end();
+        return false;
+    }
+    
+    WiFiClient* stream = http.getStreamPtr();
+    size_t downloaded = 0;
+    
+    // Download file into memory
+    while (http.connected() && downloaded < (size_t)contentLength) {
+        size_t available = stream->available();
+        if (available) {
+            int toRead = (available > (contentLength - downloaded)) ? (contentLength - downloaded) : available;
+            int bytesRead = stream->readBytes(buffer + downloaded, toRead);
+            if (bytesRead > 0) {
+                downloaded += bytesRead;
+                
+                // Print progress every 10KB
+                if ((downloaded % 10240) == 0) {
+                    Serial.printf("📥 Downloaded: %d/%d bytes (%.1f%%)\n", 
+                        downloaded, contentLength, (float)downloaded * 100.0 / contentLength);
+                }
+            }
+        }
+        else
+            delay(1);
+    }
+    
+    http.end();
+    
+    if (downloaded != (size_t)contentLength) {
+        Serial.printf("❌ USB firmware download incomplete: %d/%d bytes\n", downloaded, contentLength);
+        free(buffer);
+        return false;
+    }
+    
+    Serial.printf("✅ USB firmware downloaded: %d bytes\n", downloaded);
+    
+    // Save to USB storage using clean API
+    bool success = this->storageHandler->addFileToUSB("FW_F4V11BIN", buffer, downloaded);
+    
+    if (success) {
+        // Save version info to VERSION.TXT
+        String versionData = this->usbFirmwareVersion;
+        bool versionSaved = this->storageHandler->addFileToUSB("VERSIONTXT", 
+                                                               (uint8_t*)versionData.c_str(), 
+                                                               versionData.length());
+        if (versionSaved) {
+            Serial.printf("✅ Version %s saved to VERSION.TXT\n", this->usbFirmwareVersion.c_str());
+        }
+    }
+    
+    free(buffer);
+    return success;
     }
 
 

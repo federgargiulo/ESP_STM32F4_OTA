@@ -9,6 +9,9 @@
 #define API_POST_AUTH_URL               "https://cogitotest.uihome.ovh/auth"
 #define API_GET_UPDATE_MANIFEST_URL     "https://cogitotest.uihome.ovh/update-manifest"
 
+#define API_PROTOCOL_GET_REMAINING_TIME "https://cogitotest.uihome.ovh/get-remaining-time"
+#define API_PROTOCOL_SET_CONSUMED_TIME  "https://cogitotest.uihome.ovh/set-consumed-time"
+
 #define ONBOARD_LED_PIN                 48
 
 #define RESET_CREDENTIALS_BUTTON_PIN    40

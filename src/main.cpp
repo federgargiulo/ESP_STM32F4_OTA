@@ -9,6 +9,7 @@
 #include "storage_handler.h"
 #include "requests_handler.h"
 #include "uart_handler.h"
+#include "protocol_via_uart.h"
 
 // --- onboard WS2812 rgb led handling
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -17,6 +18,7 @@ EventManager eventManager;
 StorageHandler storage;
 RequestsHandler requests;
 UartHandler uartHandler;
+ProtocolViaUart protocolHandler;
 
 // Preferences preferences;
 
@@ -130,19 +132,39 @@ void configureWiFiManager()
 
 void uartMessageHandler(char** tokens, int tokenCount)
     {
-    // TODO: handle incoming uart messages here
+    // Handle incoming uart messages
     //
-    // this callback will be called once receiving a valid packet from uart
-    // parameters:
+    // This callback will be called once receiving a valid packet from uart
+    // Parameters:
     //      tokens: array of char* of the already splitted tokens
     //      tokenCount: number of available tokens
     //
-    // === EXAMPLE CODE
-    if (strcmp(tokens[0], "CONS") == 0)
+    if (tokenCount == 0) {
+        Serial.println("⚠️ Empty UART message received");
+        return;
+    }
+    
+    Serial.printf("📨 UART Command received: %s (with %d tokens)\n", tokens[0], tokenCount);
+    
+    if (strcmp(tokens[0], "GET_TIME") == 0)
         {
-        // TODO: write a ProtocolHandler class to handle application-specific protocol handling
-        // this class must have a pointer to EventManager, and its methods must push events on the event bus
-        // protocolHandler.handleConsumeTime(tokens, tokenCount);
+        Serial.println("🕒 Processing GET_TIME command");
+        protocolHandler.handleGetTimeCommand(tokens, tokenCount);
+        }
+    else if (strcmp(tokens[0], "REGISTER_TREATMENT") == 0)
+        {
+        Serial.println("💊 Processing REGISTER_TREATMENT command");
+        protocolHandler.handleRegisterTreatmentCommand(tokens, tokenCount);
+        }
+    else if (strcmp(tokens[0], "CONS") == 0)
+        {
+        // Legacy command support
+        Serial.println("🔄 Processing legacy CONS command");
+        // TODO: Handle CONS command if needed
+        }
+    else
+        {
+        Serial.printf("❓ Unknown UART command: %s\n", tokens[0]);
         }
     }
 
@@ -201,6 +223,7 @@ void eventListener(int eventClass, int eventCode)
             requests.begin(&eventManager);
             requests.setDeviceID(&device_id);
             requests.setDeviceSecret(&secret);
+            requests.attachStorageHandler(&storage);
 
             wmPortalStarted = false;
             // add a custom input field
@@ -303,10 +326,17 @@ void eventListener(int eventClass, int eventCode)
             //
         case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
             //
-            // checks if there is an update for this device
+            // Priority 1: Check if there is an ESP32 OTA update
             success = requests.checkUpdateFor("esp32");
-            if (success)
+            if (success) {
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_PERFORM_OTA);
+            } else {
+                // Priority 2: If no OTA update, check USB firmware
+                success = requests.checkUSBFirmwareUpdate();
+                if (success) {
+                    eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_DOWNLOAD_USB_FIRMWARE);
+                }
+            }
             //
             break;
             //
@@ -314,7 +344,84 @@ void eventListener(int eventClass, int eventCode)
         case EVT_REQ_PERFORM_OTA:
             //
             success = requests.performOTA();
-            // eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_NETWORK_ERROR);
+            // Note: if OTA succeeds, ESP32 will restart - no further events processed
+            //
+            break;
+            //
+            //
+        case EVT_REQ_DOWNLOAD_USB_FIRMWARE:
+            //
+            Serial.println("📦 Starting USB firmware download...");
+            ws2812fx.setSpeed(200);
+            ws2812fx.setColor(0x0000ff); // Blue for download
+            ws2812fx.setMode(FX_MODE_BLINK);
+            //
+            success = requests.downloadUSBFirmware();
+            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS : EVT_DOWNLOAD_USB_FIRMWARE_FAILURE);
+            //
+            break;
+            //
+            //
+        case EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS:
+            //
+            Serial.println("✅ USB firmware download completed successfully!");
+            ws2812fx.setSpeed(2000);
+            ws2812fx.setColor(0x00aa00); // Green for success
+            ws2812fx.setMode(FX_MODE_FADE);
+            //
+            break;
+            //
+            //
+        case EVT_DOWNLOAD_USB_FIRMWARE_FAILURE:
+            //
+            Serial.println("❌ USB firmware download failed, will retry on next boot");
+            ws2812fx.setSpeed(500);
+            ws2812fx.setColor(0xaa0000); // Red for failure
+            ws2812fx.setMode(FX_MODE_BLINK);
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_REQ_GET_TIME:
+            //
+            Serial.println("🕒 Processing GET_TIME protocol request");
+            protocolHandler.getRemainingTime();
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_REQ_REGISTER_TREATMENT:
+            //
+            Serial.println("💊 Processing REGISTER_TREATMENT protocol request");  
+            protocolHandler.sendConsumedTime();
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_GET_TIME_SUCCESS:
+            //
+            Serial.println("✅ GET_TIME protocol completed successfully");
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_GET_TIME_FAILURE:
+            //
+            Serial.println("❌ GET_TIME protocol failed");
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_SEND_TIME_SUCCESS:
+            //
+            Serial.println("✅ SEND_TIME protocol completed successfully");
+            //
+            break;
+            //
+            //
+        case EVT_PROTOCOL_SEND_TIME_FAILURE:
+            //
+            Serial.println("❌ SEND_TIME protocol failed");
             //
             break;
             //
@@ -362,12 +469,14 @@ void setup()
     uartHandler.setMessageHandler(uartMessageHandler);
     uartHandler.begin(&commUart);
     //
-    // starts uart timer
-    msec_timer = timerBegin(1000000); // Set timer frequency to 1Mhz
-    timerAttachInterrupt(msec_timer, &msecTimerCallback); // Attach interrupt
-    // sets alarm to run callback function every second (value in microseconds).
-    // Repeat the alarm (third parameter) with unlimited count = 0 (fourth parameter).
-    timerAlarm(msec_timer, 10000, true, 0);
+    protocolHandler.begin(&eventManager, &prefs, &uartHandler);
+    //
+    // starts uart timer - ESP32 Core v3.0+ syntax
+    msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
+    timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
+    // sets alarm to run callback function every 10ms (10000 microseconds).
+    timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
+    timerAlarmEnable(msec_timer); // Enable the alarm
     //
     //
     prefs.begin("config", false);

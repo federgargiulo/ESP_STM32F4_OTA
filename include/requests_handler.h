@@ -10,6 +10,7 @@
 #include <mbedtls/md5.h>
 #include "defines.h"
 #include "custom_event_codes.h"
+#include "storage_handler.h"
 
 
 class RequestsHandler
@@ -20,10 +21,13 @@ class RequestsHandler
         bool authenticate();
         bool fetchUpdateManifest();
         bool checkUpdateFor(const char* chipFamily);
+        bool checkUSBFirmwareUpdate();
         bool performOTA();
+        bool downloadUSBFirmware();
         //
         void setDeviceID(String* instance) { this->deviceId = instance; }
         void setDeviceSecret(String* instance) { this->deviceSecret = instance; }
+        void attachStorageHandler(StorageHandler* storage) { this->storageHandler = storage; }
         //
     private:
         EventManager* eventManager;
@@ -39,6 +43,13 @@ class RequestsHandler
         //
         String otaURL;
         String otaMD5;
+        //
+        String usbFirmwareVersion;
+        String usbFirmwareFilename; 
+        String usbFirmwareURL;
+        String usbFirmwareMD5;
+        //
+        StorageHandler* storageHandler;
 
     };
 

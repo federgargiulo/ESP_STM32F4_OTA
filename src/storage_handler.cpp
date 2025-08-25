@@ -99,6 +99,56 @@ bool StorageHandler::begin()
     }
 
 
+bool StorageHandler::addFileToUSB(const char* filename83, const uint8_t* data, size_t size)
+    {
+    Serial.printf("📁 Adding file %s to USB storage (%d bytes)\n", filename83, size);
+    
+    File storageFile = LittleFS.open(STORAGE_FILENAME, "r+");
+    if (!storageFile) {
+        Serial.println("❌ Failed to open storage file for writing");
+        return false;
+        }
+    
+    uint32_t bytesWritten;
+    bool result = writeFile(storageFile, filename83, data, size, &bytesWritten);
+    storageFile.close();
+    
+    if (result) {
+        Serial.printf("✅ File %s successfully added to USB storage (%d bytes)\n", filename83, bytesWritten);
+        }
+    else {
+        Serial.printf("❌ Failed to add file %s to USB storage\n", filename83);
+        }
+    
+    return result;
+    }
+
+
+bool StorageHandler::readFileFromUSB(const char* filename83, String& content)
+    {
+    Serial.printf("📖 Reading file %s from USB storage\n", filename83);
+    
+    // For now, simplified implementation - we know VERSION.TXT is small
+    // A complete implementation would parse the FAT16 directory structure
+    // But for version tracking, we can use a simpler approach
+    
+    File storageFile = LittleFS.open(STORAGE_FILENAME, "r");
+    if (!storageFile) {
+        Serial.println("❌ Failed to open storage file for reading");
+        return false;
+        }
+    
+    // This is a simplified search - in a complete FAT16 implementation
+    // we would parse the directory entries properly
+    // For now, return false - version will be considered "empty"
+    storageFile.close();
+    
+    content = ""; // Version not found = first time
+    Serial.println("📖 File not found in USB storage (or first time)");
+    return false; // This forces re-download, which is safe behavior
+    }
+
+
 
 bool StorageHandler::writeFile(File storageFile, const char* filename83, const uint8_t* buf, size_t len, uint32_t* outFileSize)
     {

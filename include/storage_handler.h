@@ -27,6 +27,8 @@ class StorageHandler
     public:
         bool begin();
         bool writeFile(File storageFile, const char* filename83, const uint8_t* buf, size_t len, uint32_t* outFileSize);
+        bool addFileToUSB(const char* filename83, const uint8_t* data, size_t size);
+        bool readFileFromUSB(const char* filename83, String& content);
         //
         void attachEventManager(EventManager* eventManager) { this->eventManager = eventManager; }
         //
