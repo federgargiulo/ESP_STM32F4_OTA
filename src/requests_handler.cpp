@@ -195,7 +195,7 @@ bool RequestsHandler::performOTA()
     // Initialize MD5 context
     mbedtls_md5_context ctx;
     mbedtls_md5_init(&ctx);
-    mbedtls_md5_starts(&ctx);
+    mbedtls_md5_starts_ret(&ctx);
 
     WiFiClient* stream = http.getStreamPtr();
     uint8_t buff[1024];

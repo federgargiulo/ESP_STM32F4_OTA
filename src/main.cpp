@@ -246,6 +246,9 @@ void eventListener(int eventClass, int eventCode)
 
             // wm.setSaveParamsCallback(wifiManagerSaveParamCallback);
             //
+            // TEMPORARY: Force reset settings to enter AP mode
+            wm.resetSettings();
+            Serial.println("[DEBUG] Forced reset WiFi settings - will enter AP mode");
             // success = wm.autoConnect(); // auto generated AP name from chipid
             // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
             char ap_name[32];
@@ -437,53 +440,54 @@ void eventListener(int eventClass, int eventCode)
 
 void setup()
     {
+    Serial.begin(115200);
+    delay(1000);
+    Serial.println("=== ESP32-S3 BOOT DEBUG ===");
+    
     eventManager.addListener(EventManager::kEventUser0, eventListener);
-    //
+    Serial.println("1. Event listener added");
+    
     pinMode(RESET_CREDENTIALS_BUTTON_PIN, INPUT_PULLUP);
-    //
+    Serial.println("2. GPIO pins configured");
+    
     ws2812fx.init();
     ws2812fx.setBrightness(8);
     ws2812fx.setSpeed(1000);
-    // ws2812fx.setColor(0x007BFF);
     ws2812fx.setColor(0x007B00);
     ws2812fx.setMode(FX_MODE_STATIC);
     ws2812fx.start();
-    //
-    //
+    Serial.println("3. LED initialized");
+    
+    // TEMPORARILY COMMENT OUT PROBLEMATIC PARTS
+    /*
     storage.attachEventManager(&eventManager);
-    //
-    delay(4000); // JUST FOR DEBUG - TO BE REMOVED IN PRODUCTION
-    Serial.begin(115200);
-    unsigned long start = millis();
-    while (!Serial && (millis() - start) < 5000)
-        delay(10);  // Wait up to 5 seconds for host to connect
-
-    Serial.println("\nESP32-S3 USB MSC with Pre-formatted FAT16");
-    //
     checkResetWiFiCredentialsButton();
-    //
     commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
     uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
     uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
     uartHandler.setTokenCharSeparators(UART_PROTOCOL_SEPARATOR_CHARS);
     uartHandler.setMessageHandler(uartMessageHandler);
     uartHandler.begin(&commUart);
-    //
     protocolHandler.begin(&eventManager, &prefs, &uartHandler);
-    //
+    
     // starts uart timer - ESP32 Core v3.0+ syntax
     msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
     timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
-    // sets alarm to run callback function every 10ms (10000 microseconds).
     timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
     timerAlarmEnable(msec_timer); // Enable the alarm
-    //
-    //
+    */
+    Serial.println("4. Complex components skipped for debug");
+    
     prefs.begin("config", false);
+    Serial.println("5. Preferences initialized");
+    
+    // Simple WiFi manager setup
     configureWiFiManager();
-    //
-    // signals boot complete
+    Serial.println("6. WiFi Manager configured");
+    
     eventManager.queueEvent(EventManager::kEventUser0, EVT_BOOT_COMPLETE);
+    Serial.println("7. Boot complete event queued");
+    Serial.println("=== SETUP COMPLETE ===");
     }
 
 

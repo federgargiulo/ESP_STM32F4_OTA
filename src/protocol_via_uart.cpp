@@ -1,6 +1,7 @@
 #include "protocol_via_uart.h"
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <MD5Builder.h> // Include MD5Builder library
 
 
 // ----------------------------------------------------------------------------
@@ -93,6 +94,8 @@ int ProtocolViaUart::getRemainingTime()
 
 int ProtocolViaUart::sendConsumedTime()
     {
+
+      /*
     if (WiFi.status() == WL_CONNECTED) {
     HTTPClient http;
     
@@ -128,7 +131,20 @@ int ProtocolViaUart::sendConsumedTime()
       return -1;
 
     }
-}    
+*/    
+return 0;
+    }
 
 
 // ----------------------------------------------------------------------------
+
+
+void ProtocolViaUart::handleGetTimeCommand(char** args, int argc) {
+    // TODO: implementazione
+}
+
+void ProtocolViaUart::handleRegisterTreatmentCommand(char** args, int argc) {
+    // TODO: implementazione
+}
+
+
