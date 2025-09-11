@@ -13,13 +13,17 @@
 #define STORAGE_SIZE_KB 1024  // 1MB
 #define STORAGE_SECTORS (STORAGE_SIZE_KB * 2)
 #define STORAGE_FILENAME "/flash_storage.dat"
-#define RESERVED_SECTORS 1
+
+#define PARTITION_START 1            // LBA where partition begins in the MBR (we write partition at LBA=1)
+#define RESERVED_SECTORS 1           // reserved sectors inside the partition (BPB)
 #define NUM_FATS 2
 #define ROOT_DIR_ENTRIES 512
 #define ROOT_DIR_SECTORS ((ROOT_DIR_ENTRIES * 32 + SECTOR_SIZE - 1) / SECTOR_SIZE)
 #define SECTORS_PER_CLUSTER 1
 #define FAT_SECTORS 9
-#define DATA_START_SECTOR (RESERVED_SECTORS + NUM_FATS * FAT_SECTORS + ROOT_DIR_SECTORS)
+
+// DATA_START_SECTOR is absolute LBA where cluster #2 begins
+#define DATA_START_SECTOR (PARTITION_START + RESERVED_SECTORS + (NUM_FATS * FAT_SECTORS) + ROOT_DIR_SECTORS)
 
 
 class StorageHandler
@@ -29,18 +33,23 @@ class StorageHandler
         bool writeFile(File storageFile, const char* filename83, const uint8_t* buf, size_t len, uint32_t* outFileSize);
         bool addFileToUSB(const char* filename83, const uint8_t* data, size_t size);
         bool readFileFromUSB(const char* filename83, String& content);
+        void printUSBStatus();
+        void forceUSBRefresh();
+        // Nuovo: formatta/azzera l'immagine FAT16 (usa l'implementazione privata)
+        bool formatStorage();
         //
         void attachEventManager(EventManager* eventManager) { this->eventManager = eventManager; }
         //
     private:
         USBMSC MSC;
         //
-// BPB layout info (from your formatter)
-        const uint32_t fatStart = 1;   // FAT begins at sector 1
-        const uint32_t sectorsPerFAT = 1;   // adjust to your FAT size
-        const uint32_t rootDirStart = 3;   // where root dir starts
-        const uint32_t dataStart = 4;   // where cluster #2 maps        
-        const uint32_t maxRootEntries = 64;   // future: for long filenames, set this to 128 or 256
+        // BPB layout info (absolute LBAs)
+        const uint32_t partitionStart = PARTITION_START;                 // LBA where partition begins (MBR entry)
+        const uint32_t fatStart = PARTITION_START + RESERVED_SECTORS;   // absolute LBA where FAT begins
+        const uint32_t sectorsPerFAT = FAT_SECTORS;   // 9 sectors per FAT
+        const uint32_t rootDirStart = PARTITION_START + RESERVED_SECTORS + NUM_FATS * FAT_SECTORS;   // where root dir starts (absolute LBA)
+        const uint32_t dataStart = DATA_START_SECTOR;   // where cluster #2 maps (absolute LBA)        
+        const uint32_t maxRootEntries = ROOT_DIR_ENTRIES;   // 512 entries
         //
         EventManager* eventManager;
         //

@@ -1,0 +1,18 @@
+{
+  "builds": [
+    {
+      "chipFamily": "esp32s3",
+      "version": "20250821.02",
+      "ota": {
+        "url": "https://example.com/firmware.bin",
+        "md5": "d41d8cd98f00b204e9800998ecf8427e"
+      },
+      "usb_firmware": {
+        "version": "1.0.1",
+        "filename": "firmware_f4.bin",
+        "url": "https://example.com/firmware_f4.bin",
+        "md5": "d41d8cd98f00b204e9800998ecf8427e"
+      }
+    }
+  ]
+}

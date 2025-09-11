@@ -246,9 +246,6 @@ void eventListener(int eventClass, int eventCode)
 
             // wm.setSaveParamsCallback(wifiManagerSaveParamCallback);
             //
-            // TEMPORARY: Force reset settings to enter AP mode
-            wm.resetSettings();
-            Serial.println("[DEBUG] Forced reset WiFi settings - will enter AP mode");
             // success = wm.autoConnect(); // auto generated AP name from chipid
             // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
             char ap_name[32];
@@ -329,7 +326,7 @@ void eventListener(int eventClass, int eventCode)
             //
         case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
             //
-            // Priority 1: Check if there is an ESP32 OTA update
+            // Priority 1: Check if there is an ESP32 OTA update (ESP32-S3 compatible)
             success = requests.checkUpdateFor("esp32");
             if (success) {
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_PERFORM_OTA);
@@ -368,6 +365,24 @@ void eventListener(int eventClass, int eventCode)
         case EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS:
             //
             Serial.println("✅ USB firmware download completed successfully!");
+            Serial.println("🔍 POST-DOWNLOAD DEBUG: Checking USB mass storage state...");
+            
+            // Print detailed status after download
+            storage.printUSBStatus();
+            
+            // Force aggressive USB refresh for Windows compatibility
+            Serial.println("🔄 Performing Windows-specific USB refresh...");
+            storage.forceUSBRefresh();
+            
+            // Print instructions for Windows
+            Serial.println("📋 WINDOWS DEBUG INSTRUCTIONS:");
+            Serial.println("   1. Open File Explorer (Windows + E)");
+            Serial.println("   2. Look for 'ESP32 FAT16' drive");
+            Serial.println("   3. If not visible, try 'This PC' view");
+            Serial.println("   4. Check Device Manager for USB devices");
+            Serial.println("   5. Look for files: FW_F4V11BIN and VERSIONTXT");
+            
+            // Set LED to indicate success
             ws2812fx.setSpeed(2000);
             ws2812fx.setColor(0x00aa00); // Green for success
             ws2812fx.setMode(FX_MODE_FADE);
@@ -458,35 +473,43 @@ void setup()
     ws2812fx.start();
     Serial.println("3. LED initialized");
     
-    // TEMPORARILY COMMENT OUT PROBLEMATIC PARTS
-    /*
     storage.attachEventManager(&eventManager);
+    Serial.println("4. Storage attached");
+    
     checkResetWiFiCredentialsButton();
+    Serial.println("5. Reset button checked");
+    
     commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
     uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
     uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
-    uartHandler.setTokenCharSeparators(UART_PROTOCOL_SEPARATOR_CHARS);
+    uartHandler.setTokenCharSeparators((char*)UART_PROTOCOL_SEPARATOR_CHARS);
     uartHandler.setMessageHandler(uartMessageHandler);
     uartHandler.begin(&commUart);
-    protocolHandler.begin(&eventManager, &prefs, &uartHandler);
+    Serial.println("6. UART handler initialized");
     
-    // starts uart timer - ESP32 Core v3.0+ syntax
+    protocolHandler.begin(&eventManager, &prefs, &uartHandler);
+    Serial.println("7. Protocol handler initialized");
+    
+    // TEMPORARILY DISABLE UART TIMER - IT'S CAUSING REBOOT LOOPS
+    // The timer interrupt is calling UART functions that try to take semaphores
+    // which is not allowed in interrupt context
+    /*
     msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
     timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
     timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
     timerAlarmEnable(msec_timer); // Enable the alarm
     */
-    Serial.println("4. Complex components skipped for debug");
+    Serial.println("8. UART timer DISABLED to prevent reboot loop");
     
     prefs.begin("config", false);
-    Serial.println("5. Preferences initialized");
+    Serial.println("9. Preferences initialized");
     
     // Simple WiFi manager setup
     configureWiFiManager();
-    Serial.println("6. WiFi Manager configured");
+    Serial.println("10. WiFi Manager configured");
     
     eventManager.queueEvent(EventManager::kEventUser0, EVT_BOOT_COMPLETE);
-    Serial.println("7. Boot complete event queued");
+    Serial.println("11. Boot complete event queued");
     Serial.println("=== SETUP COMPLETE ===");
     }
 
@@ -505,6 +528,53 @@ void loop()
         }
     */
 
+    // Check for serial commands for debugging
+    if (Serial.available()) {
+        String cmd = Serial.readStringUntil('\n');
+        cmd.trim();
+        if (cmd == "usbstatus" || cmd == "usb") {
+            Serial.println("🔍 Manual USB status check requested:");
+            storage.printUSBStatus();
+        } else if (cmd == "refresh" || cmd == "usbrefresh") {
+            Serial.println("🔄 Manual USB refresh requested:");
+            storage.forceUSBRefresh();
+        } else if (cmd == "testwrite" || cmd == "test") {
+            Serial.println("🧪 Testing file write to USB storage:");
+            String testContent = "Test file " + String(millis());
+            bool success = storage.addFileToUSB("TESTBIN", (uint8_t*)testContent.c_str(), testContent.length());
+            Serial.printf("Test write result: %s\n", success ? "SUCCESS" : "FAILED");
+        } else if (cmd == "forcedownload" || cmd == "force") {
+            Serial.println("🔄 Forcing USB firmware download (ignoring version):");
+            if (requests.downloadUSBFirmware()) {
+                Serial.println("✅ Forced download completed");
+            } else {
+                Serial.println("❌ Forced download failed");
+            }
+        } else if (cmd == "windows" || cmd == "win") {
+            Serial.println("🪟 WINDOWS TROUBLESHOOTING:");
+            Serial.println("Current USB MSC status:");
+            storage.printUSBStatus();
+            Serial.println("");
+            Serial.println("Windows-specific checks:");
+            Serial.println("1. Device Manager → Universal Serial Bus controllers");
+            Serial.println("2. Look for 'USB Mass Storage Device'");
+            Serial.println("3. Disk Management (diskmgmt.msc) → Look for ESP32 disk");
+            Serial.println("4. File Explorer → This PC → Look for 'ESP32 FAT16'");
+            Serial.println("5. Try different USB port/cable");
+            Serial.println("");
+            Serial.println("Forcing Windows-compatible refresh...");
+            storage.forceUSBRefresh();
+        } else if (cmd == "help") {
+            Serial.println("📋 Available commands:");
+            Serial.println("  usbstatus, usb - Print USB MSC status");
+            Serial.println("  refresh, usbrefresh - Force USB MSC refresh");
+            Serial.println("  testwrite, test - Write test file to USB");
+            Serial.println("  forcedownload, force - Force firmware download");
+            Serial.println("  windows, win - Windows-specific troubleshooting");
+            Serial.println("  help - Show this help");
+        }
+    }
+    
     //
     // triggers ws2812 led update
     ws2812fx.service();

@@ -24,6 +24,7 @@ class RequestsHandler
         bool checkUSBFirmwareUpdate();
         bool performOTA();
         bool downloadUSBFirmware();
+        void signalCompletion();
         //
         void setDeviceID(String* instance) { this->deviceId = instance; }
         void setDeviceSecret(String* instance) { this->deviceSecret = instance; }

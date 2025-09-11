@@ -1,16 +1,16 @@
 #ifndef _DEFINES_H
 #define _DEFINES_H
 
-#define FIRMWARE_VERSION                "20250821.01"
+#define FIRMWARE_VERSION                "20250911.14"
 
 #define WIFI_AP_NAME_PREFIX             "Cogito_ESP32_"
 #define WIFI_AP_PASSWORD                "12345678"
 
-#define API_POST_AUTH_URL               "brera.pinomonitoring.click:8074/auth"
-#define API_GET_UPDATE_MANIFEST_URL     "brera.pinomonitoring.click:8074/update-manifest"
+#define API_POST_AUTH_URL               "http://brera.pinomonitoring.click:8074/auth"
+#define API_GET_UPDATE_MANIFEST_URL     "http://brera.pinomonitoring.click:8074/update-manifest"
 
-#define API_PROTOCOL_GET_REMAINING_TIME "brera.pinomonitoring.click:1880/get-remaining-time"
-#define API_PROTOCOL_SET_CONSUMED_TIME  "brera.pinomonitoring.click:1880/set-consumed-time"
+#define API_PROTOCOL_GET_REMAINING_TIME "http://brera.pinomonitoring.click:1880/get-remaining-time"
+#define API_PROTOCOL_SET_CONSUMED_TIME  "http://brera.pinomonitoring.click:1880/set-consumed-time"
 
 #define ONBOARD_LED_PIN                 48
 

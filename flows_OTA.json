@@ -1,0 +1,1452 @@
+[
+    {
+        "id": "3339effb6a5faefc",
+        "type": "tab",
+        "label": "Firmware OTA",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "4485701fd207c505",
+        "type": "inject",
+        "z": "3339effb6a5faefc",
+        "name": "Poll manifest",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "30",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.1,
+        "payload": "",
+        "payloadType": "date",
+        "x": 120,
+        "y": 60,
+        "wires": [
+            [
+                "ace7d4e37eb9a8ea"
+            ]
+        ]
+    },
+    {
+        "id": "ace7d4e37eb9a8ea",
+        "type": "file in",
+        "z": "3339effb6a5faefc",
+        "name": "read manifest",
+        "filename": "/home/ubuntu/ota/esp32/test_update_server/manifest/update-manifest.json",
+        "filenameType": "str",
+        "format": "utf8",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "x": 310,
+        "y": 60,
+        "wires": [
+            [
+                "59b9d345654a8e7a"
+            ]
+        ]
+    },
+    {
+        "id": "59b9d345654a8e7a",
+        "type": "json",
+        "z": "3339effb6a5faefc",
+        "name": "",
+        "property": "payload",
+        "action": "",
+        "pretty": false,
+        "x": 500,
+        "y": 60,
+        "wires": [
+            [
+                "990b44969b7efdc1"
+            ]
+        ]
+    },
+    {
+        "id": "990b44969b7efdc1",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "pick version",
+        "func": "msg.version = (msg.payload && msg.payload.version) ? msg.payload.version : \"n/a\";\nreturn msg;",
+        "outputs": 1,
+        "x": 690,
+        "y": 60,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "cf41d78f0617a06c",
+        "type": "ui_template",
+        "z": "3339effb6a5faefc",
+        "group": "180f52e560ae4568",
+        "name": "Firmware OTA UI",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "format": "<style>\n  .box {\n    margin-bottom: 12px\n  }\n\n  button {\n    margin-left: 6px;\n    padding: 6px 14px;\n    border: none;\n    border-radius: 4px;\n    background: #2196F3;\n    color: #fff;\n    cursor: pointer\n  }\n\n  button:hover {\n    background: #1976D2\n  }\n\n  input,\n  select {\n    padding: 6px;\n    margin-right: 6px\n  }\n\n  .row {\n    display: flex;\n    align-items: center;\n    gap: 8px;\n    flex-wrap: wrap\n  }\n\n  .section-title {\n    margin: 8px 0 6px\n  }\n\n  hr {\n    margin: 12px 0\n  }\n\n  textarea {\n    width: 100%;\n    min-height: 160px\n  }\n</style>\n\n<div class=\"box\">\n  <b>Versione manifest:</b> <span id=\"ver\">n/a</span>\n</div>\n<hr />\n<div class=\"box\">\n  <h4 class=\"section-title\">ESP32 firmware</h4>\n  <div class=\"row\">\n    <input type=\"file\" id=\"esp32file\"/>\n    <button id=\"esp32btn\">Carica ESP32</button>\n  </div>\n</div>\n<div class=\"box\">\n  <h4 class=\"section-title\">STM32F4 firmware</h4>\n  <div class=\"row\">\n    <input type=\"file\" id=\"stm32file\"/>\n    <button id=\"stm32btn\">Carica STM32F4</button>\n  </div>\n</div>\n<hr />\n<div class=\"box\">\n  <h4 class=\"section-title\">Genera manifest</h4>\n  <div class=\"row\">\n    <label>Chip</label>\n    <select id=\"chip\">\n      <option value=\"esp32\">esp32</option>\n      <option value=\"stm32f4\">stm32f4</option>\n    </select>\n    <input id=\"fwname\" placeholder=\"firmware_filename.bin\"/>\n    <input id=\"fwver\" placeholder=\"version es. 20250821.01\"/>\n    <button id=\"genman\">Genera manifest</button>\n  </div>\n</div>\n<hr />\n<div class=\"box\">\n  <h4 class=\"section-title\">Gestione dispositivi</h4>\n  <div class=\"row\">\n    <input id=\"devId\" placeholder=\"device_id\"/>\n    <input id=\"devSecret\" placeholder=\"secret\"/>\n    <button id=\"btnAdd\">Registra dispositivo</button>\n  </div>\n  <div class=\"row\" style=\"margin-top:6px\">\n    <input id=\"devIdRemove\" placeholder=\"device_id da rimuovere\"/>\n    <button id=\"btnRemove\">Rimuovi dispositivo</button>\n    <button id=\"btnList\">Lista dispositivi</button>\n    <button id=\"btnLogs\">Mostra log</button>\n    <button id=\"btnClear\">Pulisci log</button>\n  </div>\n  <div style=\"margin-top:6px\">\n    <textarea id=\"outArea\" placeholder=\"Output comandi...\" readonly></textarea>\n  </div>\n</div>\n\n<script>\n  (function(scope){\n  // --- helpers\n  function api(p){ return '/api/' + String(p).replace(/^\\/+/, ''); }\n  function toast(msg, ok=true){ alert((ok?\"OK: \":\"ERRORE: \")+msg); }\n  function appendLog(line){\n    const ta = document.getElementById('outArea');\n    if(!ta) return;\n    ta.value += (ta.value ? \"\\n\" : \"\") + line;\n    ta.scrollTop = ta.scrollHeight;\n  }\n  function $(id){ return document.getElementById(id); }\n\n  // logga eventuali errori JS in Console\n  window.addEventListener('error', e => console.error('[OTA-UI] error:', e.message || e));\n\n  // aggiorna la versione e i log quando arriva un msg dal flow\n  scope.$watch('msg', function(m){\n    if(!m) return;\n    if(m.version) { const el = $('ver'); if(el) el.innerText = m.version; }\n    if(m.ui_log) appendLog(m.ui_log);\n  });\n\n  // --- chiamate REST\n  function upload(fileId, target){\n    const f = $(fileId) && $(fileId).files[0];\n    if(!f){ return toast('Seleziona un file', false); }\n    const fd = new FormData();\n    fd.append('file', f, f.name);\n    fetch(api('upload/'+target), { method:'POST', body: fd })\n      .then(async r => { if(!r.ok) throw new Error(await r.text()); toast('Upload '+target+' OK'); })\n      .catch(e => toast(e.message, false));\n  }\n\n  async function postJSON(p, body){\n    const r = await fetch(api(p), {\n      method:'POST',\n      headers:{'Content-Type':'application/json'},\n      body: JSON.stringify(body || {})\n    });\n    const t = await r.text();\n    if(!r.ok) throw new Error(t || ('HTTP '+r.status));\n    return t;\n  }\n\n  // --- registra i click DOPO che il template è attaccato al DOM\n  scope.$evalAsync(function(){\n    console.log('[OTA-UI] attach handlers');\n    if($('esp32btn')) $('esp32btn').onclick = () => upload('esp32file','esp32');\n    if($('stm32btn')) $('stm32btn').onclick = () => upload('stm32file','stm32f4');\n\n    if($('genman')) $('genman').onclick = async () => {\n      const chip = $('chip').value;\n      const fw = $('fwname').value.trim();\n      const ver = $('fwver').value.trim();\n      if(!fw || !ver){ return toast('Inserisci filename e versione', false); }\n      try{\n        const out = await postJSON('generate-manifest', {chip, filename: fw, version: ver});\n        toast('Manifest generato'); appendLog(out);\n      } catch(e){ toast(e.message, false); }\n    };\n\n    if($('btnAdd')) $('btnAdd').onclick = async () => {\n      const id  = $('devId').value.trim();\n      const sec = $('devSecret').value.trim();\n      if(!id || !sec){ return toast('Inserisci device_id e secret', false); }\n      try{\n        const out = await postJSON('device/add', {device_id:id, secret:sec});\n        toast('Dispositivo registrato'); appendLog(out);\n      } catch(e){ toast(e.message, false); }\n    };\n\n    if($('btnRemove')) $('btnRemove').onclick = async () => {\n      const id = $('devIdRemove').value.trim();\n      if(!id){ return toast('Inserisci device_id da rimuovere', false); }\n      try{\n        const out = await postJSON('device/remove', {device_id:id});\n        toast('Dispositivo rimosso'); appendLog(out);\n      } catch(e){ toast(e.message, false); }\n    };\n\n    if($('btnList')) $('btnList').onclick = async () => {\n      try{ const out = await postJSON('device/list', {}); appendLog(out); toast('Lista aggiornata'); }\n      catch(e){ toast(e.message, false); }\n    };\n\n    if($('btnLogs')) $('btnLogs').onclick = async () => {\n      try{ const t = await (await fetch(api('logs'))).text(); appendLog(t); }\n      catch(e){ toast(e.message, false); }\n    };\n\n    if($('btnClear')) $('btnClear').onclick = async () => {\n      try{\n        await postJSON('logs/clear', {});\n        toast('Log pulito');\n        const ta = $('outArea'); if(ta) ta.value = '';\n      }catch(e){\n        toast(e.message, false);\n      }\n    };\n  });\n})(scope);\n</script>",
+        "storeOutMessages": false,
+        "fwdInMessages": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1850,
+        "y": 140,
+        "wires": [
+            [
+                "d7fad96cc3912f60"
+            ]
+        ]
+    },
+    {
+        "id": "db211f1b1f8a7726",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "GET manifest",
+        "url": "/ui/api/get-firmware-update",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 180,
+        "wires": [
+            [
+                "c890e27a7bacc91a"
+            ]
+        ]
+    },
+    {
+        "id": "c890e27a7bacc91a",
+        "type": "file in",
+        "z": "3339effb6a5faefc",
+        "name": "serve manifest",
+        "filename": "/home/ubuntu/ota/esp32/test_update_server/manifest/update-manifest.json",
+        "format": "utf8",
+        "chunk": false,
+        "sendError": false,
+        "encoding": "none",
+        "x": 340,
+        "y": 180,
+        "wires": [
+            [
+                "df377653b54d3052"
+            ]
+        ]
+    },
+    {
+        "id": "df377653b54d3052",
+        "type": "change",
+        "z": "3339effb6a5faefc",
+        "name": "set header",
+        "rules": [
+            {
+                "t": "set",
+                "p": "headers",
+                "pt": "msg",
+                "to": "{\"Content-Type\":\"application/json\"}",
+                "tot": "json"
+            }
+        ],
+        "x": 560,
+        "y": 180,
+        "wires": [
+            [
+                "4b77e6010574be4d"
+            ]
+        ]
+    },
+    {
+        "id": "4b77e6010574be4d",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200 OK",
+        "x": 780,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "5ecc5aba40385661",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "Upload ESP32",
+        "url": "/ui/api/upload/esp32",
+        "method": "post",
+        "upload": "/home/ubuntu/ota/esp32/test_update_server/static",
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 280,
+        "wires": [
+            [
+                "eaa7717928a3ca17"
+            ]
+        ]
+    },
+    {
+        "id": "b15b606fb6f3bb7b",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "Upload STM32F4",
+        "url": "/ui/api/upload/stm32f4",
+        "method": "post",
+        "upload": "/home/ubuntu/ota/esp32/test_update_server/static",
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 340,
+        "wires": [
+            [
+                "eaa7717928a3ca17"
+            ]
+        ]
+    },
+    {
+        "id": "eaa7717928a3ca17",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "Upload OK",
+        "x": 450,
+        "y": 310,
+        "wires": []
+    },
+    {
+        "id": "bbfc094d2806d5ee",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST generate-manifest",
+        "url": "/ui/api/generate-manifest",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 170,
+        "y": 440,
+        "wires": [
+            [
+                "7af83601f6c3077c"
+            ]
+        ]
+    },
+    {
+        "id": "7af83601f6c3077c",
+        "type": "json",
+        "z": "3339effb6a5faefc",
+        "name": "parse body",
+        "property": "payload",
+        "action": "obj",
+        "pretty": false,
+        "x": 390,
+        "y": 440,
+        "wires": [
+            [
+                "742148bd4752990a"
+            ]
+        ]
+    },
+    {
+        "id": "742148bd4752990a",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "build cmd (manifest)",
+        "func": "const chip = (msg.payload && msg.payload.chip)||\"\";\nconst filename = (msg.payload && msg.payload.filename)||\"\";\nconst version = (msg.payload && msg.payload.version)||\"\";\nif(!chip || !filename || !version){ msg.statusCode=400; msg.payload=\"Missing chip/filename/version\"; return [null,msg]; }\nconst dir = \"/home/ubuntu/ota/esp32/test_update_server\";\nconst py = `${dir}/venv/bin/python3`;\nconst script = `${dir}/manage_manifest.py`;\nmsg._op = \"manifest\";\nmsg.exec = `bash -lc 'cd ${dir} && ${py} ${script} ${chip} static/${filename} ${version}'`;\nreturn [msg,null];",
+        "outputs": 2,
+        "x": 620,
+        "y": 440,
+        "wires": [
+            [
+                "43d3cb5a6c856a89"
+            ],
+            [
+                "a748d819044416f9"
+            ]
+        ]
+    },
+    {
+        "id": "43d3cb5a6c856a89",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "",
+        "addpay": "exec",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "exec manage_manifest.py",
+        "x": 890,
+        "y": 440,
+        "wires": [
+            [
+                "96ee343fa89e3573",
+                "1aad990f86738848",
+                "7cd55499d45ef405"
+            ],
+            [
+                "2806be9f7fd866f6",
+                "39f016ddddfe716d",
+                "990e9c6311b795bd"
+            ],
+            [
+                "dae3c46fa89c02a1"
+            ]
+        ]
+    },
+    {
+        "id": "96ee343fa89e3573",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (manifest stdout)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; const line=`[${ts}] ${op} stdout: ${String(msg.payload||'')}`; msg.ui_log=line; return msg;",
+        "outputs": 1,
+        "x": 1210,
+        "y": 410,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "2806be9f7fd866f6",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (manifest stderr)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; const line=`[${ts}] ${op} stderr: ${String(msg.payload||'')}`; msg.ui_log=line; return msg;",
+        "outputs": 1,
+        "x": 1210,
+        "y": 470,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "1aad990f86738848",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "manifest stdout",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1220,
+        "y": 370,
+        "wires": []
+    },
+    {
+        "id": "39f016ddddfe716d",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "manifest stderr",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1220,
+        "y": 510,
+        "wires": []
+    },
+    {
+        "id": "7cd55499d45ef405",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stdout)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stdout: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1220,
+        "y": 330,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "990e9c6311b795bd",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stderr)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stderr: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1220,
+        "y": 550,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "fa851cfb0e6c31cc",
+        "type": "file",
+        "z": "3339effb6a5faefc",
+        "name": "append nodered-ota.log",
+        "filename": "/home/ubuntu/ota/esp32/test_update_server/nodered-ota.log",
+        "filenameType": "str",
+        "appendNewline": false,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 1890,
+        "y": 620,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "dae3c46fa89c02a1",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "format http resp",
+        "func": "// Compatibilità Node-RED v4: l'exec (3ª uscita) può dare rc come numero o come oggetto {code,signal}\nfunction getRC(msg) {\n  if (typeof msg.rc !== 'undefined') {\n    if (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) return Number(msg.rc.code);\n    return Number(msg.rc);\n  }\n  if (msg.payload && typeof msg.payload === 'object') {\n    if ('code' in msg.payload) return Number(msg.payload.code);\n    if ('rc' in msg.payload)   return Number(msg.payload.rc);\n  }\n  if (typeof msg.payload === 'number') return msg.payload;\n  // se non si capisce, consideriamo errore\n  return 1;\n}\n\nconst rc = getRC(msg);\nconst out = `Command: ${msg.exec||''}\\nRC: ${rc}`;\n\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc === 0) ? 200 : 500;\nmsg.payload = out;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1110,
+        "y": 440,
+        "wires": [
+            [
+                "9368302b1807f529",
+                "f131ca1f990a2911"
+            ]
+        ]
+    },
+    {
+        "id": "f131ca1f990a2911",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (final rc)",
+        "func": "msg.payload = `[${new Date().toISOString()}] ${msg._op||'exec'} done RC:${typeof msg.rc!=='undefined'?msg.rc:msg.payload}\\n`;\nreturn msg;",
+        "outputs": 1,
+        "x": 1330,
+        "y": 480,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "9368302b1807f529",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 manifest",
+        "x": 1330,
+        "y": 440,
+        "wires": []
+    },
+    {
+        "id": "f6db3644bd21db5c",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST device/add",
+        "url": "/ui/api/device/add",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 620,
+        "wires": [
+            [
+                "e5fcec8da1ba93c4",
+                "4835ab55a6c91eae"
+            ]
+        ]
+    },
+    {
+        "id": "e5fcec8da1ba93c4",
+        "type": "json",
+        "z": "3339effb6a5faefc",
+        "name": "parse body",
+        "property": "payload",
+        "action": "obj",
+        "pretty": false,
+        "x": 350,
+        "y": 620,
+        "wires": [
+            [
+                "a28262d192eeebc6"
+            ]
+        ]
+    },
+    {
+        "id": "a28262d192eeebc6",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "build cmd add",
+        "func": "const id = msg.payload && msg.payload.device_id; const sec = msg.payload && msg.payload.secret;\nif(!id || !sec){ msg.statusCode=400; msg.payload='Missing device_id/secret'; return [null,msg]; }\nconst dir = \"/home/ubuntu/ota/esp32/test_update_server\";\nconst py = `${dir}/venv/bin/python3`;\nconst script = `${dir}/manage_devices.py`;\nmsg._op = `device add ${id}`;\nmsg.exec = `bash -lc 'cd ${dir} && ${py} ${script} add \"${id}\" \"${sec}\"'`;\nreturn [msg,null];",
+        "outputs": 2,
+        "x": 560,
+        "y": 620,
+        "wires": [
+            [
+                "6799f65951a42dd8",
+                "1487bbca75cae345"
+            ],
+            [
+                "2eeda667d5fd9753",
+                "185b196646a0a709"
+            ]
+        ]
+    },
+    {
+        "id": "6799f65951a42dd8",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "",
+        "addpay": "exec",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "exec manage_devices add",
+        "x": 820,
+        "y": 620,
+        "wires": [
+            [
+                "e930101c5c072e3d",
+                "d6880759780982ed",
+                "aaa2746c3d6af685"
+            ],
+            [
+                "bcfe3a5752f9e146",
+                "203ae93262b78d9f",
+                "4d13188176d308f3"
+            ],
+            [
+                "bc39d6a433a9b185"
+            ]
+        ]
+    },
+    {
+        "id": "e930101c5c072e3d",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (add stdout)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; msg.ui_log=`[${ts}] ${op} stdout: ${String(msg.payload||'')}`; return msg;",
+        "outputs": 1,
+        "x": 1040,
+        "y": 590,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "bcfe3a5752f9e146",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (add stderr)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; msg.ui_log=`[${ts}] ${op} stderr: ${String(msg.payload||'')}`; return msg;",
+        "outputs": 1,
+        "x": 1040,
+        "y": 650,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "d6880759780982ed",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "add stdout",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1040,
+        "y": 550,
+        "wires": []
+    },
+    {
+        "id": "203ae93262b78d9f",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "add stderr",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1210,
+        "y": 780,
+        "wires": []
+    },
+    {
+        "id": "aaa2746c3d6af685",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stdout)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stdout: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1260,
+        "y": 550,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "4d13188176d308f3",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stderr)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stderr: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1430,
+        "y": 780,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "bc39d6a433a9b185",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "format http resp",
+        "func": "// Compatibilità Node-RED v4: l'exec (3ª uscita) può dare rc come numero o come oggetto {code,signal}\nfunction getRC(msg) {\n  if (typeof msg.rc !== 'undefined') {\n    if (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) return Number(msg.rc.code);\n    return Number(msg.rc);\n  }\n  if (msg.payload && typeof msg.payload === 'object') {\n    if ('code' in msg.payload) return Number(msg.payload.code);\n    if ('rc' in msg.payload)   return Number(msg.payload.rc);\n  }\n  if (typeof msg.payload === 'number') return msg.payload;\n  // se non si capisce, consideriamo errore\n  return 1;\n}\n\nconst rc = getRC(msg);\nconst out = `Command: ${msg.exec||''}\\nRC: ${rc}`;\n\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc === 0) ? 200 : 500;\nmsg.payload = out;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1210,
+        "y": 820,
+        "wires": [
+            [
+                "0a3de4c4af3dd444",
+                "29f4eb261237477f"
+            ]
+        ]
+    },
+    {
+        "id": "29f4eb261237477f",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (final rc)",
+        "func": "msg.payload = `[${new Date().toISOString()}] ${msg._op||'exec'} done RC:${typeof msg.rc!=='undefined'?msg.rc:msg.payload}\\n`; return msg;",
+        "outputs": 1,
+        "x": 1430,
+        "y": 860,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "0a3de4c4af3dd444",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 add",
+        "x": 1420,
+        "y": 820,
+        "wires": []
+    },
+    {
+        "id": "60067317693bd74a",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST device/remove",
+        "url": "/ui/api/device/remove",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 170,
+        "y": 890,
+        "wires": [
+            [
+                "e16a02c8bc11e36f"
+            ]
+        ]
+    },
+    {
+        "id": "e16a02c8bc11e36f",
+        "type": "json",
+        "z": "3339effb6a5faefc",
+        "name": "parse body",
+        "property": "payload",
+        "action": "obj",
+        "pretty": false,
+        "x": 360,
+        "y": 890,
+        "wires": [
+            [
+                "c7039cac60f67a75"
+            ]
+        ]
+    },
+    {
+        "id": "c7039cac60f67a75",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "build cmd remove",
+        "func": "const id = msg.payload && msg.payload.device_id; if(!id){ msg.statusCode=400; msg.payload='Missing device_id'; return [null,msg]; }\nconst dir = \"/home/ubuntu/ota/esp32/test_update_server\";\nconst py = `${dir}/venv/bin/python3`;\nconst script = `${dir}/manage_devices.py`;\nmsg._op = `device remove ${id}`;\nmsg.exec = `bash -lc 'cd ${dir} && ${py} ${script} remove \"${id}\"'`;\nreturn [msg,null];",
+        "outputs": 2,
+        "x": 580,
+        "y": 890,
+        "wires": [
+            [
+                "b5d85c0dc0ab0916"
+            ],
+            [
+                "2eeda667d5fd9753"
+            ]
+        ]
+    },
+    {
+        "id": "b5d85c0dc0ab0916",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "",
+        "addpay": "exec",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "exec manage_devices remove",
+        "x": 850,
+        "y": 890,
+        "wires": [
+            [
+                "681d2e0cd89cfdc4",
+                "7816bb8435df5112",
+                "63e13f41b6aec43e"
+            ],
+            [
+                "8cd6afcc513cbf64",
+                "3b3b57e45bbfde0e",
+                "d77ffbeae169bdb7"
+            ],
+            [
+                "ea188057bf49dac1",
+                "0afb4bddf92868d2"
+            ]
+        ]
+    },
+    {
+        "id": "681d2e0cd89cfdc4",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (remove stdout)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; msg.ui_log=`[${ts}] ${op} stdout: ${String(msg.payload||'')}`; return msg;",
+        "outputs": 1,
+        "x": 1230,
+        "y": 880,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "8cd6afcc513cbf64",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (remove stderr)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; msg.ui_log=`[${ts}] ${op} stderr: ${String(msg.payload||'')}`; return msg;",
+        "outputs": 1,
+        "x": 1230,
+        "y": 940,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "7816bb8435df5112",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "remove stdout",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1230,
+        "y": 840,
+        "wires": []
+    },
+    {
+        "id": "3b3b57e45bbfde0e",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "remove stderr",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 1230,
+        "y": 980,
+        "wires": []
+    },
+    {
+        "id": "63e13f41b6aec43e",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stdout)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stdout: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1450,
+        "y": 840,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "d77ffbeae169bdb7",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stderr)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stderr: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1450,
+        "y": 980,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "ea188057bf49dac1",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "format http resp",
+        "func": "// Compatibilità Node-RED v4: l'exec (3ª uscita) può dare rc come numero o come oggetto {code,signal}\nfunction getRC(msg) {\n  if (typeof msg.rc !== 'undefined') {\n    if (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) return Number(msg.rc.code);\n    return Number(msg.rc);\n  }\n  if (msg.payload && typeof msg.payload === 'object') {\n    if ('code' in msg.payload) return Number(msg.payload.code);\n    if ('rc' in msg.payload)   return Number(msg.payload.rc);\n  }\n  if (typeof msg.payload === 'number') return msg.payload;\n  // se non si capisce, consideriamo errore\n  return 1;\n}\n\nconst rc = getRC(msg);\nconst out = `Command: ${msg.exec||''}\\nRC: ${rc}`;\n\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc === 0) ? 200 : 500;\nmsg.payload = out;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1230,
+        "y": 1020,
+        "wires": [
+            [
+                "854f372394a19917",
+                "71248552807245b8"
+            ]
+        ]
+    },
+    {
+        "id": "71248552807245b8",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (final rc)",
+        "func": "msg.payload = `[${new Date().toISOString()}] ${msg._op||'exec'} done RC:${typeof msg.rc!=='undefined'?msg.rc:msg.payload}\\n`; return msg;",
+        "outputs": 1,
+        "x": 1450,
+        "y": 1060,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "854f372394a19917",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 remove",
+        "x": 1440,
+        "y": 1020,
+        "wires": []
+    },
+    {
+        "id": "4aa057bf9cebe7b3",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST device/list",
+        "url": "/ui/api/device/list",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 1110,
+        "wires": [
+            [
+                "61199ff37f51b6ce",
+                "bdc09dc7e4e971a4"
+            ]
+        ]
+    },
+    {
+        "id": "61199ff37f51b6ce",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "build cmd list",
+        "func": "const dir = \"/home/ubuntu/ota/esp32/test_update_server\";\nconst py = `${dir}/venv/bin/python3`;\nconst script = `${dir}/manage_devices.py`;\nmsg._op = \"device list\";\nmsg.exec = `bash -lc 'cd ${dir} && ${py} ${script} list'`;\nreturn msg;",
+        "outputs": 1,
+        "x": 390,
+        "y": 1110,
+        "wires": [
+            [
+                "07769c7cda101d24"
+            ]
+        ]
+    },
+    {
+        "id": "07769c7cda101d24",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "",
+        "addpay": "exec",
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "exec manage_devices list",
+        "x": 640,
+        "y": 1110,
+        "wires": [
+            [
+                "745f790443f5859e",
+                "1e9779259fe8b7f6",
+                "e0eed12b1b233348"
+            ],
+            [
+                "91d2f7917a8e0239",
+                "ac8de4dac1c371c6",
+                "4a604e234f055695"
+            ],
+            [
+                "0ff7aa3a970ec789"
+            ]
+        ]
+    },
+    {
+        "id": "745f790443f5859e",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (list stdout)",
+        "func": "// Mostra solo gli ID dei dispositivi, niente secret/hash.\nconst ts = new Date().toISOString();\nconst raw = String(msg.payload || '').trim();\n\nlet ids = [];\ntry {\n  // manage_devices.py list stampa JSON { \"id\": \"hash\", ... }\n  const obj = JSON.parse(raw);\n  ids = Object.keys(obj);\n} catch (e) {\n  // fallback: prova a estrarre le chiavi anche se arrivasse testo non-JSON\n  const m = raw.match(/\"([^\"]+)\"\\s*:/g) || [];\n  ids = m.map(s => s.replace(/(^\"|\":$|\":\\s*$)/g, '').replace('\":',''));\n}\n\n// Riga da mandare a UI e a file log (sanitizzata)\nmsg.ui_log = `[${ts}] device list (${ids.length}):\\n- ${ids.join('\\n- ')}`;\n\n// (opzionale) se qualche nodo a valle usa msg.payload per log, mettiamo la versione sanitizzata\nmsg.payload = msg.ui_log + \"\\n\";\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 860,
+        "y": 1080,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "91d2f7917a8e0239",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "to UI log (list stderr)",
+        "func": "const ts=new Date().toISOString(); const op=msg._op||'exec'; msg.ui_log=`[${ts}] ${op} stderr: ${String(msg.payload||'')}`; return msg;",
+        "outputs": 1,
+        "x": 860,
+        "y": 1140,
+        "wires": [
+            [
+                "cf41d78f0617a06c"
+            ]
+        ]
+    },
+    {
+        "id": "1e9779259fe8b7f6",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "list stdout",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 860,
+        "y": 1040,
+        "wires": []
+    },
+    {
+        "id": "ac8de4dac1c371c6",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "list stderr",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "x": 860,
+        "y": 1180,
+        "wires": []
+    },
+    {
+        "id": "e0eed12b1b233348",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stdout)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stdout: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1230,
+        "y": 1060,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "4a604e234f055695",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (stderr)",
+        "func": "msg.payload = (msg.ui_log || (`[${new Date().toISOString()}] stderr: ${String(msg.payload||'')}`)) + \"\\n\"; return msg;",
+        "outputs": 1,
+        "x": 1230,
+        "y": 1200,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "0ff7aa3a970ec789",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "format http resp",
+        "func": "// Compatibilità Node-RED v4: l'exec (3ª uscita) può dare rc come numero o come oggetto {code,signal}\nfunction getRC(msg) {\n  if (typeof msg.rc !== 'undefined') {\n    if (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) return Number(msg.rc.code);\n    return Number(msg.rc);\n  }\n  if (msg.payload && typeof msg.payload === 'object') {\n    if ('code' in msg.payload) return Number(msg.payload.code);\n    if ('rc' in msg.payload)   return Number(msg.payload.rc);\n  }\n  if (typeof msg.payload === 'number') return msg.payload;\n  // se non si capisce, consideriamo errore\n  return 1;\n}\n\nconst rc = getRC(msg);\nconst out = `Command: ${msg.exec||''}\\nRC: ${rc}`;\n\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc === 0) ? 200 : 500;\nmsg.payload = out;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 860,
+        "y": 1220,
+        "wires": [
+            [
+                "5de1134f6bd4cef0",
+                "ad5d3e36b451c313"
+            ]
+        ]
+    },
+    {
+        "id": "ad5d3e36b451c313",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "file line (final rc)",
+        "func": "msg.payload = `[${new Date().toISOString()}] ${msg._op||'exec'} done RC:${typeof msg.rc!=='undefined'?msg.rc:msg.payload}\\n`; return msg;",
+        "outputs": 1,
+        "x": 1240,
+        "y": 1280,
+        "wires": [
+            [
+                "fa851cfb0e6c31cc"
+            ]
+        ]
+    },
+    {
+        "id": "5de1134f6bd4cef0",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 list",
+        "x": 1230,
+        "y": 1240,
+        "wires": []
+    },
+    {
+        "id": "2eeda667d5fd9753",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "400 bad request",
+        "x": 820,
+        "y": 560,
+        "wires": []
+    },
+    {
+        "id": "a748d819044416f9",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "400 manifest bad request",
+        "x": 910,
+        "y": 500,
+        "wires": []
+    },
+    {
+        "id": "b2efc15f175d524b",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "GET logs",
+        "url": "/ui/api/logs",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 1310,
+        "wires": [
+            [
+                "2c66419ab2f04821"
+            ]
+        ]
+    },
+    {
+        "id": "2c66419ab2f04821",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "bash -lc 'tail -n 200 /home/ubuntu/ota/esp32/test_update_server/nodered-ota.log || echo \"(nessun log)\"'",
+        "addpay": false,
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "tail log",
+        "x": 320,
+        "y": 1310,
+        "wires": [
+            [
+                "c54e68b978c699e7"
+            ],
+            [
+                "c54e68b978c699e7"
+            ],
+            [
+                "c54e68b978c699e7"
+            ]
+        ]
+    },
+    {
+        "id": "c54e68b978c699e7",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "text/plain",
+        "func": "msg.headers={\"Content-Type\":\"text/plain; charset=utf-8\"}; return msg;",
+        "outputs": 1,
+        "x": 480,
+        "y": 1310,
+        "wires": [
+            [
+                "36449d1dbe0eb8ec"
+            ]
+        ]
+    },
+    {
+        "id": "36449d1dbe0eb8ec",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "",
+        "x": 620,
+        "y": 1310,
+        "wires": []
+    },
+    {
+        "id": "185b196646a0a709",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 71",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "x": 530,
+        "y": 760,
+        "wires": []
+    },
+    {
+        "id": "1487bbca75cae345",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 83",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "x": 650,
+        "y": 540,
+        "wires": []
+    },
+    {
+        "id": "4835ab55a6c91eae",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 104",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "x": 300,
+        "y": 560,
+        "wires": []
+    },
+    {
+        "id": "bdc09dc7e4e971a4",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 105",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "x": 280,
+        "y": 1020,
+        "wires": []
+    },
+    {
+        "id": "d7fad96cc3912f60",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 106",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "x": 2020,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "3b0f6a9e8c6b4d10",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST logs/clear",
+        "url": "/ui/api/logs/clear",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 1540,
+        "wires": [
+            [
+                "4fcb02b33ec6c153"
+            ]
+        ]
+    },
+    {
+        "id": "c7b0f9f1c2b7d3e8",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "text/plain",
+        "func": "msg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nif (!msg.payload || String(msg.payload).trim()===\"\") {\n  msg.payload = \"Log svuotato\";\n}\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 1520,
+        "wires": [
+            [
+                "1f8bcd7ea5e2b4c1"
+            ]
+        ]
+    },
+    {
+        "id": "a7a3b6c9f0d2e1b4",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "rc → http",
+        "func": "const rc = (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) ? Number(msg.rc.code) : Number(msg.rc||0);\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc===0)?200:500;\nmsg.payload = (rc===0)?\"Log svuotato\":\"Errore durante la pulizia del log\";\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 1565,
+        "wires": [
+            [
+                "1f8bcd7ea5e2b4c1"
+            ]
+        ]
+    },
+    {
+        "id": "1f8bcd7ea5e2b4c1",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 logs/clear",
+        "x": 810,
+        "y": 1540,
+        "wires": []
+    },
+    {
+        "id": "4fcb02b33ec6c153",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 107",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 300,
+        "y": 1460,
+        "wires": []
+    },
+    {
+        "id": "530e281ed319629b",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 108",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 480,
+        "y": 1640,
+        "wires": []
+    },
+    {
+        "id": "88545dc077fa8ebc",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 112",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 520,
+        "y": 1440,
+        "wires": []
+    },
+    {
+        "id": "a0c5c41a12f6496f",
+        "type": "http in",
+        "z": "3339effb6a5faefc",
+        "name": "POST /api/logs/clear (compat)",
+        "url": "/api/logs/clear",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 180,
+        "y": 1740,
+        "wires": [
+            [
+                "f3c2f9d45e66b9d2"
+            ]
+        ]
+    },
+    {
+        "id": "f3c2f9d45e66b9d2",
+        "type": "exec",
+        "z": "3339effb6a5faefc",
+        "command": "bash -lc ': > /home/ubuntu/ota/esp32/test_update_server/nodered-ota.log'",
+        "addpay": false,
+        "append": "",
+        "useSpawn": "false",
+        "timer": "",
+        "winHide": false,
+        "oldrc": false,
+        "name": "truncate log (api)",
+        "x": 370,
+        "y": 1540,
+        "wires": [
+            [
+                "c7b0f9f1c2b7d3e8",
+                "88545dc077fa8ebc"
+            ],
+            [
+                "c7b0f9f1c2b7d3e8"
+            ],
+            [
+                "2a2c1b0b2a9a4d71",
+                "a7a3b6c9f0d2e1b4",
+                "530e281ed319629b"
+            ]
+        ]
+    },
+    {
+        "id": "2a2c1b0b2a9a4d71",
+        "type": "function",
+        "z": "3339effb6a5faefc",
+        "name": "rc → http (api)",
+        "func": "const rc = (msg.rc && typeof msg.rc === 'object' && 'code' in msg.rc) ? Number(msg.rc.code) : Number(msg.rc||0);\nmsg.headers = {\"Content-Type\":\"text/plain; charset=utf-8\"};\nmsg.statusCode = (rc===0)?200:500;\nmsg.payload = (rc===0)?\"Log svuotato\":\"Errore durante la pulizia del log\";\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 640,
+        "y": 1740,
+        "wires": [
+            [
+                "f9cde4c9e6ea3b44"
+            ]
+        ]
+    },
+    {
+        "id": "f9cde4c9e6ea3b44",
+        "type": "http response",
+        "z": "3339effb6a5faefc",
+        "name": "200/500 /api/logs/clear",
+        "x": 870,
+        "y": 1740,
+        "wires": []
+    },
+    {
+        "id": "0afb4bddf92868d2",
+        "type": "debug",
+        "z": "3339effb6a5faefc",
+        "name": "debug 115",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 980,
+        "y": 960,
+        "wires": []
+    },
+    {
+        "id": "180f52e560ae4568",
+        "type": "ui_group",
+        "name": "OTA",
+        "tab": "2a4f4098a1b3a7b2",
+        "order": 1,
+        "disp": true,
+        "width": "6",
+        "collapse": false
+    },
+    {
+        "id": "2a4f4098a1b3a7b2",
+        "type": "ui_tab",
+        "name": "Firmware OTA",
+        "icon": "fa-wrench",
+        "order": 7,
+        "disabled": false,
+        "hidden": false
+    }
+]
