@@ -1,150 +1,238 @@
 #include "protocol_via_uart.h"
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
-#include <MD5Builder.h> // Include MD5Builder library
-
+#include <MD5Builder.h> // (presente in progetto, non usato qui direttamente)
 
 // ----------------------------------------------------------------------------
-
+// Stato interno per cronometro legacy (una sola istanza nel firmware)
+namespace {
+  uint32_t s_startTimeMs = 0;
+}
+// ----------------------------------------------------------------------------
 
 ProtocolViaUart::ProtocolViaUart()
-    {
-    this->eventManager = nullptr;
-    this->timeRem = 0;
-    this->timeConsumed = 0;
-    this->isEnabled = false;
-    this->treatment = "";
-    }
-
+{
+  this->eventManager  = nullptr;
+  this->uartHandler   = nullptr;
+  this->timeRem       = 0;
+  this->timeConsumed  = 0;
+  this->isEnabled     = false;
+  this->treatment     = "";
+}
 
 // ----------------------------------------------------------------------------
-
 
 void ProtocolViaUart::begin(EventManager* eventManager, Preferences* prefs, UartHandler* uartHandler)
-    {
-    this->eventManager = eventManager;
-    
-    // Get device credentials from preferences
-    this->username = prefs->getString("device_id", "");
-    this->devicePassword = prefs->getString("secret", "");
-    
-    // Set server URLs
-    this->serverURL_getRemaining = API_PROTOCOL_GET_REMAINING_TIME;
-    this->serverURL_setConsumedTime = API_PROTOCOL_SET_CONSUMED_TIME;
-    
-    Serial.printf("📋 Username: %s\n", this->username.c_str());
-    Serial.println("=� Protocol via UART initialized");
-    }
+{
+  this->eventManager = eventManager;
+  this->uartHandler  = uartHandler; // assegna l’UART handler (mancava)
 
+  // Credenziali dal NVS
+  this->username       = prefs->getString("device_id", "");
+  this->devicePassword = prefs->getString("secret", "");
+
+  // Endpoint server (da defines.h)
+  this->serverURL_getRemaining   = API_PROTOCOL_GET_REMAINING_TIME;
+  this->serverURL_setConsumedTime = API_PROTOCOL_SET_CONSUMED_TIME;
+
+  Serial.printf("📋 Username: %s\n", this->username.c_str());
+  Serial.println("✅ Protocol via UART initialized");
+}
 
 // ----------------------------------------------------------------------------
-
+// EVT_PROTOCOL_REQ_GET_TIME → chiamata REST + risposta UART "TME:<sec>"
 
 int ProtocolViaUart::getRemainingTime()
-    {
-    // Controlla se siamo connessi al Wi-Fi
+{
+  int rc = -1;
+  int rem = 0;
+  bool enabled = false;
 
   HTTPClient http;
-  http.begin(serverURL_getRemaining);                   // Inizializza la connessione all'endpoint
-  http.addHeader("Content-Type", "application/json"); // Aggiunge l'header per JSON
+  http.begin(this->serverURL_getRemaining);
+  http.addHeader("Content-Type", "application/json");
 
-  // Costruiamo il body JSON con le credenziali
-  StaticJsonDocument<200> jsonDoc;
-  jsonDoc["username"] = username;
-  jsonDoc["password"] = devicePassword;
+  StaticJsonDocument<256> req;
+  req["username"] = this->username;
+  req["password"] = this->devicePassword;
 
-  String requestBody;
-  serializeJson(jsonDoc, requestBody);
+  String body; serializeJson(req, body);
+  int code = http.POST(body);
 
-  int httpResponseCode = http.POST(requestBody);
-
-  if (httpResponseCode > 0) {
-    String response = http.getString();
-
-    StaticJsonDocument<200> responseDoc;
-    DeserializationError error = deserializeJson(responseDoc, response);
-    if (!error) {
-      const char* status = responseDoc["status"];
-      if (status && String(status) == "success") {
-        timeRem = responseDoc["time_remaining"];
-        Serial.print("TEMPO RIMANENTE: ");
-        Serial.println(timeRem);
-        http.end();
-        isEnabled = responseDoc["enabled"] | false; 
-        Serial.println("UTENTE ABILITATO");
-        return 0;
-        
-      } else {
-        Serial.println("UTENTE NON ABILITATO");
-      }
+  if (code > 0) {
+    String resp = http.getString();
+    StaticJsonDocument<384> js;
+    DeserializationError err = deserializeJson(js, resp);
+    if (!err && String((const char*)js["status"]) == "success") {
+      rem     = js["time_remaining"] | 0;
+      enabled = js["enabled"]        | false;
+      rc = 0;
     } else {
-       Serial.println("Errore di parsing JSON nella risposta.");
+      // fall-through: rem = 0
     }
-  } else {
-      Serial.println("system error");
+  }
+  http.end();
+
+  this->timeRem   = rem;
+  this->isEnabled = enabled;
+
+  // Risposta UART identica al progetto storico: "TME:<sec>/"
+  if (this->uartHandler) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "TME:%d", this->timeRem);
+    this->uartHandler->sendMessage(buf); // framing/chk + '/' by UartHandler
   }
 
-  http.end();
-  return -1;
-    }
-
+  // Eventi
+  if (this->eventManager) {
+    this->eventManager->queueEvent(EventManager::kEventUser0,
+      (rc == 0) ? EVT_PROTOCOL_GET_TIME_SUCCESS : EVT_PROTOCOL_GET_TIME_FAILURE);
+  }
+  return rc;
+}
 
 // ----------------------------------------------------------------------------
-
+// EVT_PROTOCOL_REQ_REGISTER_TREATMENT → POST set-consumed-time
+// • Su successo invia "ACKCNN/"
+// • Se utente non abilitato → nessuna richiesta al server (come da richiesta)
 
 int ProtocolViaUart::sendConsumedTime()
-    {
-
-      /*
-    if (WiFi.status() == WL_CONNECTED) {
-    HTTPClient http;
-    
-    // Inizializza la connessione all'endpoint Node-RED
-    http.begin(serverURL_setConsumedTime);
-    http.setTimeout(5000);
-    http.addHeader("Content-Type", "application/json");
-    
-    // Costruisci il payload JSON
-    StaticJsonDocument<200> jsonDoc;
-    jsonDoc["username"] = username;
-    jsonDoc["password"] = devicePassword;
-    jsonDoc["time_consumed"] = timeConsumed;
-    jsonDoc["treatment"] = treatment;
-    
-    String jsonData;
-    serializeJson(jsonDoc, jsonData);
-    
-    // Invia la richiesta POST
-    int httpResponseCode = http.POST(jsonData);
-    if (httpResponseCode > 0) {
-      String response = http.getString();
-      if(httpResponseCode==200){
-        //send ackconn
-        Serial.println("Sending ACK");
-        http.end();
-        return 0;
-
-      }
-//      Serial.println("Response: " + response);
-    } else {
-      http.end();
-      return -1;
-
+{
+  // Se l’utente risulta non abilitato dall’ultima GET_TIME → non inviare nulla
+  if (!this->isEnabled) {
+    if (this->eventManager) {
+      this->eventManager->queueEvent(EventManager::kEventUser0, EVT_PROTOCOL_SEND_TIME_FAILURE);
     }
-*/    
-return 0;
-    }
+    return -1;
+  }
 
+  int rc = -1;
+
+  HTTPClient http;
+  http.begin(this->serverURL_setConsumedTime);
+  http.setTimeout(6000);
+  http.addHeader("Content-Type", "application/json");
+
+  StaticJsonDocument<256> req;
+  req["username"]      = this->username;
+  req["password"]      = this->devicePassword;
+  req["time_consumed"] = this->timeConsumed;
+  req["treatment"]     = this->treatment;
+
+  String json; serializeJson(req, json);
+  int code = http.POST(json);
+  if (code == 200) {
+    rc = 0;
+  }
+  http.end();
+
+  // Risposta UART solo su successo (compatibilità vecchio: ACKCNN)
+  if (rc == 0 && this->uartHandler) {
+    this->uartHandler->sendMessage("ACKCNN");
+  }
+
+  if (this->eventManager) {
+    this->eventManager->queueEvent(EventManager::kEventUser0,
+      (rc == 0) ? EVT_PROTOCOL_SEND_TIME_SUCCESS : EVT_PROTOCOL_SEND_TIME_FAILURE);
+  }
+  return rc;
+}
 
 // ----------------------------------------------------------------------------
+// Dispatcher dei comandi UART (payload split su "/:" da UartHandler)
+// Comandi storici supportati: TIME, START:<treat>, STOP, STONGO, CONN
+// (alias moderni opzionali: GET_TIME, REGISTER_TREATMENT:<treat>:<sec>)
 
-
-void ProtocolViaUart::handleGetTimeCommand(char** args, int argc) {
-    // TODO: implementazione
+void ProtocolViaUart::handleGetTimeCommand(char** /*tokens*/, int /*tokenCount*/)
+{
+  if (this->eventManager) {
+    this->eventManager->queueEvent(EventManager::kEventUser0, EVT_PROTOCOL_REQ_GET_TIME);
+  }
 }
 
-void ProtocolViaUart::handleRegisterTreatmentCommand(char** args, int argc) {
-    // TODO: implementazione
+void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCount)
+{
+  if (!tokens || tokenCount <= 0 || tokens[0] == nullptr) {
+    Serial.println("handleRegisterTreatmentCommand: no tokens");
+    return;
+  }
+
+  const char* cmd = tokens[0];
+
+  // ---- Legacy: START:<treat>
+  if (strcmp(cmd, "START") == 0) {
+    s_startTimeMs = millis();
+    this->treatment = (tokenCount > 1 && tokens[1]) ? String(tokens[1]) : String("");
+    Serial.printf("START (treatment=%s)\n", this->treatment.c_str());
+    // nessuna risposta UART qui (comportamento storico)
+    return;
+  }
+
+  // ---- Legacy: STOP  /  STONGO
+  if ((strcmp(cmd, "STOP") == 0) || (strcmp(cmd, "STONGO") == 0)) {
+    if (s_startTimeMs != 0) {
+      uint32_t nowMs = millis();
+      this->timeConsumed = (int)((nowMs - s_startTimeMs) / 1000UL);
+    } else {
+      this->timeConsumed = 0; // nessun START precedente
+    }
+    Serial.printf("%s: consumed=%d sec (treatment=%s)\n",
+                  cmd, this->timeConsumed, this->treatment.c_str());
+
+    // Trigger dell’evento che porta a sendConsumedTime()
+    if (this->eventManager) {
+      this->eventManager->queueEvent(EventManager::kEventUser0, EVT_PROTOCOL_REQ_REGISTER_TREATMENT);
+    }
+
+    // STONGO → riparte il cronometro
+    if (strcmp(cmd, "STONGO") == 0) {
+      s_startTimeMs = millis();
+    } else {
+      s_startTimeMs = 0;
+    }
+    return;
+  }
+
+  // ---- Legacy: CONN → "CNN:<0|1|2>/"
+  if (strcmp(cmd, "CONN") == 0) {
+    int level = 0; // 0 = no WiFi
+    if (WiFi.status() == WL_CONNECTED) {
+      level = 1;   // 1 = WiFi OK
+      // 2 = WiFi + backend OK (test minimo via get-remaining-time)
+      HTTPClient http;
+      http.begin(this->serverURL_getRemaining);
+      http.addHeader("Content-Type", "application/json");
+      StaticJsonDocument<192> j;
+      j["username"] = this->username;
+      j["password"] = this->devicePassword;
+      String b; serializeJson(j, b);
+      int code = http.POST(b);
+      if (code == 200) level = 2;
+      http.end();
+    }
+    if (this->uartHandler) {
+      char msg[16];
+      snprintf(msg, sizeof(msg), "CNN:%d", level);
+      this->uartHandler->sendMessage(msg);
+    }
+    return;
+  }
+
+  // ---- Alias moderno opzionale: REGISTER_TREATMENT:<treat>:<sec>
+  if (strcmp(cmd, "REGISTER_TREATMENT") == 0) {
+    if (tokenCount >= 3 && tokens[1] && tokens[2]) {
+      this->treatment    = String(tokens[1]);
+      this->timeConsumed = atoi(tokens[2]);
+    } else {
+      // fallback: consuma 0s se non specificato
+      this->timeConsumed = 0;
+    }
+    if (this->eventManager) {
+      this->eventManager->queueEvent(EventManager::kEventUser0, EVT_PROTOCOL_REQ_REGISTER_TREATMENT);
+    }
+    return;
+  }
+
+  // Non previsto
+  Serial.printf("handleRegisterTreatmentCommand: unsupported cmd '%s'\n", cmd);
 }
-
-

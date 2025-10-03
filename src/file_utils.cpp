@@ -1,7 +1,8 @@
 #include "file_utils.h"
+#include <Arduino.h>
 
 static bool isValidFatChar(char c) {
-  return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
 }
 
 String to8dot3(const String& fname) {
@@ -22,8 +23,9 @@ String to8dot3(const String& fname) {
     ext = s.substring(dot + 1);
   }
 
-  base.toUpperCase();
-  ext.toUpperCase();
+  // NON convertire in maiuscolo - mantieni il case originale
+  // base.toUpperCase();
+  // ext.toUpperCase();
 
   // sanitize: sostituisci caratteri non validi con '_' (evita caratteri accentati)
   for (int i = 0; i < base.length(); ++i) {
@@ -42,4 +44,20 @@ String to8dot3(const String& fname) {
   while (ext.length() < 3) ext += ' ';
 
   return base + ext; // 11 chars
+}
+
+// Funzione utility globale per data/ora formattata
+String getFormattedDateTime() {
+    // Usa un metodo più diretto per evitare conversioni stringhe/oggetti
+    char buffer[32];
+    time_t now;
+    struct tm timeinfo;
+    time(&now);
+    localtime_r(&now, &timeinfo);
+    
+    snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
+        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+        timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+        
+    return String(buffer);
 }

@@ -7,4 +7,7 @@
 // Restituisce stringa di 11 caratteri (8+3), maiuscola, spazi per padding.
 String to8dot3(const String& fname);
 
+// Funzione utility globale per data/ora formattata
+String getFormattedDateTime();
+
 #endif

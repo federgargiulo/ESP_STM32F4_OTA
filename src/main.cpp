@@ -1,332 +1,303 @@
 #include <Arduino.h>
-#include <WS2812FX.h>       // https://github.com/kitesurfer1404/WS2812FX
-#include <WiFiManager.h>    // https://github.com/tzapu/WiFiManager
-#include <EventManager.h>   // https://github.com/igormiktor/arduino-EventManager
+#include <WS2812FX.h>
+#include <WiFiManager.h>
+#include <EventManager.h>
 #include <Update.h>
 #include <Preferences.h>
+#include <nvs_flash.h>
+#include <esp_partition.h>
 #include "defines.h"
 #include "custom_event_codes.h"
 #include "storage_handler.h"
 #include "requests_handler.h"
 #include "uart_handler.h"
 #include "protocol_via_uart.h"
+#include "file_utils.h"
+#include <exception>
+#include "esp_task_wdt.h"
+#include "esp_pthread.h"
 
-// --- onboard WS2812 rgb led handling
+// Oggetti globali
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
-
 EventManager eventManager;
 StorageHandler storage;
 RequestsHandler requests;
 UartHandler uartHandler;
 ProtocolViaUart protocolHandler;
 
-// Preferences preferences;
-
-// #define FORCE_AP_BUTTON_PIN 0
-
-WiFiManager wm; // global wm instance
+// WiFiManager e parametri
+WiFiManager wm;
 bool wmPortalStarted = false;
 String device_id;
 String secret;
-
-// WiFiManagerParameter custom_button; // global param ( for non blocking w params )
 String custom_html_code;
-WiFiManagerParameter custom_html; // global param ( for non blocking w params )
-// WiFiManagerParameter device_id_custom_field; // global param ( for non blocking w params )
+WiFiManagerParameter custom_html;
 
-// int customFieldLength = 40;
-// char* custom_html_code;
-
+// CORREZIONE: Usa namespace "config" come nel vecchio codice
 Preferences prefs;
 
+// Hardware
 hw_timer_t* msec_timer;
-
 HardwareSerial commUart(1);
-
-
 uint32_t next_uart_write_time = 0;
 
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
+// CORREZIONE: Abilita UART solo dopo OTA check (come nel vecchio codice)
+bool g_uartActive = false;
 
+// Forward declarations
+String getResetReasonString();
+void checkResetWiFiCredentialsButton();
+String getWMParam(String name);
+void wifiManagerSaveCustomParamsCallback();
+void configureWiFiManager();
+void uartMessageHandler(char** tokens, int tokenCount);
+void eventListener(int eventClass, int eventCode);
+void debugNVSStatus();
 
-void IRAM_ATTR msecTimerCallback()
-    {
-    // Perform your millisecond-timed task here
-    uartHandler.doReceive();
+// Implementazione funzioni
+void IRAM_ATTR msecTimerCallback() {
+    // UART callback disabled for debugging
+}
+
+String getResetReasonString() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "POWERON";
+        case ESP_RST_EXT: return "EXTERNAL";
+        case ESP_RST_SW: return "SOFTWARE";
+        case ESP_RST_PANIC: return "PANIC";
+        case ESP_RST_INT_WDT: return "WDT";
+        case ESP_RST_TASK_WDT: return "TASK_WDT";
+        case ESP_RST_WDT: return "WDT";
+        case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT: return "BROWNOUT";
+        case ESP_RST_SDIO: return "SDIO";
+        default: return "UNKNOWN";
     }
+}
 
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
-
-void checkResetWiFiCredentialsButton()
-    {
-    // check for button press
-    if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW)
-        {
-        // poor mans debounce/press-hold, code not ideal for production
+void checkResetWiFiCredentialsButton() {
+    if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW) {
         delay(100);
-        if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW)
-            {
-            Serial.println("⚠️  Detected reset credentials button pressed. Erasing Config...");
+        bool resetButtonPressed = digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW;
+        Serial.printf("🔍 Reset button state: %s (pin %d)\n", 
+                     resetButtonPressed ? "PRESSED" : "NOT_PRESSED", RESET_CREDENTIALS_BUTTON_PIN);
+        
+        if (resetButtonPressed) {
+            Serial.println("⚠️ Detected reset credentials button pressed. Erasing Config...");
             wm.resetSettings();
-            }
+            ESP.restart();
         }
     }
+}
 
-
-// ----------------------------------------------------------------------------
-
-
-String getWMParam(String name)
-    {
-    //read parameter from server, for custom input
+String getWMParam(String name) {
     String value;
     if (wm.server->hasArg(name))
         value = wm.server->arg(name);
     return value;
-    }
+}
 
-
-// ----------------------------------------------------------------------------
-
-
-void wifiManagerSaveCustomParamsCallback()
-    {
+void wifiManagerSaveCustomParamsCallback() {
     Serial.println("[CALLBACK] saveParamCallback fired");
-    Serial.println("PARAM input_deviceid = " + getWMParam("input_deviceid"));
-    Serial.println("PARAM input_secret = " + getWMParam("input_secret"));
-    //
-    prefs.putString("device_id", getWMParam("input_deviceid"));
-    prefs.putString("secret", getWMParam("input_secret"));
-    }
+    
+    String input_deviceid = getWMParam("input_deviceid");
+    String input_secret = getWMParam("input_secret");
+    
+    Serial.printf("PARAM input_deviceid = '%s' (length: %d)\n", input_deviceid.c_str(), input_deviceid.length());
+    Serial.printf("PARAM input_secret = '%s' (length: %d)\n", 
+                 input_secret.length() > 0 ? "***SET***" : "***EMPTY***", input_secret.length());
+    
+    // CORREZIONE: Salva con gli stessi nomi del vecchio codice
+    prefs.putString("device_id", input_deviceid);
+    prefs.putString("secret", input_secret);
+    
+    Serial.println("✅ Credentials saved to NVS");
+    
+    // Aggiorna anche le variabili globali
+    device_id = input_deviceid;
+    secret = input_secret;
+}
 
-
-// ----------------------------------------------------------------------------
-
-
-void configureWiFiManager()
-    {
+void configureWiFiManager() {
+    // CORREZIONE: Leggi dalle preferenze con namespace "config"
     device_id = prefs.getString("device_id", "");
     secret = prefs.getString("secret", "");
 
-    // custom html input fields
+    // CORREZIONE: Usa la stessa struttura HTML del vecchio codice
     custom_html_code = "<h2>Advanced Settings</h2><label for='input_deviceid'>Device ID:</label><input type='text' name='input_deviceid' value='" + device_id + "'/><label for='input_secret'>Secret:</label><input type='text' name='input_secret' value='" + secret + "'/>";
     new (&custom_html) WiFiManagerParameter(custom_html_code.c_str());
     wm.addParameter(&custom_html);
 
     wm.setSaveParamsCallback(wifiManagerSaveCustomParamsCallback);
 
-    // detects portal start
     wm.setAPCallback([](WiFiManager* wm) {
         wmPortalStarted = true;
         Serial.println("⚡ Captive portal started!");
-        });
-    }
+    });
+}
 
-
-// ----------------------------------------------------------------------------
-
-
-void uartMessageHandler(char** tokens, int tokenCount)
-    {
-    // Handle incoming uart messages
-    //
-    // This callback will be called once receiving a valid packet from uart
-    // Parameters:
-    //      tokens: array of char* of the already splitted tokens
-    //      tokenCount: number of available tokens
-    //
+void uartMessageHandler(char** tokens, int tokenCount) {
     if (tokenCount == 0) {
         Serial.println("⚠️ Empty UART message received");
         return;
     }
-    
+
     Serial.printf("📨 UART Command received: %s (with %d tokens)\n", tokens[0], tokenCount);
-    
-    if (strcmp(tokens[0], "GET_TIME") == 0)
-        {
-        Serial.println("🕒 Processing GET_TIME command");
+
+    if (strcmp(tokens[0], "TIME") == 0) {
         protocolHandler.handleGetTimeCommand(tokens, tokenCount);
-        }
-    else if (strcmp(tokens[0], "REGISTER_TREATMENT") == 0)
-        {
-        Serial.println("💊 Processing REGISTER_TREATMENT command");
-        protocolHandler.handleRegisterTreatmentCommand(tokens, tokenCount);
-        }
-    else if (strcmp(tokens[0], "CONS") == 0)
-        {
-        // Legacy command support
-        Serial.println("🔄 Processing legacy CONS command");
-        // TODO: Handle CONS command if needed
-        }
-    else
-        {
-        Serial.printf("❓ Unknown UART command: %s\n", tokens[0]);
-        }
     }
+    else if (strcmp(tokens[0], "START") == 0) {
+        protocolHandler.handleRegisterTreatmentCommand(tokens, tokenCount);
+    }
+    else if (strcmp(tokens[0], "STOP") == 0) {
+        char* args[2] = { (char*)"STOP", nullptr };
+        protocolHandler.handleRegisterTreatmentCommand(args, 1);
+    }
+    else if (strcmp(tokens[0], "STONGO") == 0) {
+        char* args[2] = { (char*)"STONGO", nullptr };
+        protocolHandler.handleRegisterTreatmentCommand(args, 1);
+    }
+    else if (strcmp(tokens[0], "WMNGR") == 0) {
+        wm.setConfigPortalBlocking(false);
+        wm.startConfigPortal();
+        uartHandler.sendMessage("ACK");
+    }
+    else if (strcmp(tokens[0], "CONN") == 0) {
+        char* args[2] = { (char*)"CONN", nullptr };
+        protocolHandler.handleRegisterTreatmentCommand(args, 1);
+    }
+    else {
+        Serial.printf("❓ Unknown UART command: %s\n", tokens[0]);
+    }
+}
 
+// CORREZIONE: Event listener che segue ESATTAMENTE la sequenza del vecchio codice
+void eventListener(int eventClass, int eventCode) {
+    if (eventClass != EventManager::kEventUser0) return;
 
-// ----------------------------------------------------------------------------
-
-
-void eventListener(int eventClass, int eventCode)
-    {
-    // Serial.printf("[eventListener] eventClass: %d, eventCode: %d\n", eventClass, eventCode);
     bool success;
-    //
-    // String testBuffer;
-    // uint32_t bytesWritten = 0;
-    //
-    switch (eventCode)
-        {
+
+    switch (eventCode) {
         case EVT_BOOT_COMPLETE:
-            // requests to initialize storage
+            // CORREZIONE: Inizia con storage come nel vecchio codice
             eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_INIT_STORAGE);
             break;
-            //
-            //
+
         case EVT_REQ_INIT_STORAGE:
-            // sets status led as blinking orange
-            ws2812fx.setSpeed(500);
-            ws2812fx.setColor(0xdc7215);
-            ws2812fx.setMode(FX_MODE_BLINK);
-            //
-            // initializes usb msc storage
             Serial.println("initializing storage...");
             success = storage.begin();
-            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_INIT_STORAGE_SUCCESS : EVT_INIT_STORAGE_FAILURE);
-            break;
-            //
-            //
-        case EVT_INIT_STORAGE_SUCCESS:
-            //
 
-            // storage initialized successfully, requests to connect to wifi
-            eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_INIT_WIFI);
-            // sets status led as blinking green
-            ws2812fx.setSpeed(500);
-            ws2812fx.setColor(0x00aa00);
-            ws2812fx.setMode(FX_MODE_BLINK);
+            // Enable detailed USB debug logging by default
+            if (success) {
+                storage.setUsbDebug(true);
+                Serial.println("🔎 USB MSC debug enabled by default");
+                Serial.println("💡 Use 'usbhelp' for USB troubleshooting commands");
+            }
+
+            // 🔍 DEBUG: Verifica inizializzazione storage
+            Serial.printf("🔍 Storage initialization result: %s\n", success ? "SUCCESS" : "FAILED");
+            Serial.printf("🔍 Storage isInitialized(): %s\n", storage.isInitialized() ? "YES" : "NO");
+            
+            eventManager.queueEvent(EventManager::kEventUser0, 
+                                   success ? EVT_INIT_STORAGE_SUCCESS : EVT_INIT_STORAGE_FAILURE);
             break;
-            //
-            //
-        case EVT_REQ_INIT_WIFI:
-            // --- tries to connect to wifi
-            WiFi.mode(WIFI_STA); // explicitly set mode, esp defaults to STA+AP  
-            //wm.setConfigPortalBlocking(false);
-            // wm.setEnableConfigPortal(false);
-            wm.setConnectTimeout(15); // how long to try to connect for before continuing
-            //
+
+        case EVT_INIT_STORAGE_SUCCESS:
+            // CORREZIONE: SOLO ADESSO configura requests con storage inizializzato
+            Serial.println("🔧 Configuring RequestsHandler with initialized storage...");
             requests.begin(&eventManager);
             requests.setDeviceID(&device_id);
             requests.setDeviceSecret(&secret);
+            
+            // 🔍 DEBUG: Verifica storage prima dell'attachment
+            Serial.printf("🔍 Pre-attachment - Storage address: %p\n", &storage);
+            Serial.printf("🔍 Pre-attachment - Storage initialized: %s\n", storage.isInitialized() ? "YES" : "NO");
+            
             requests.attachStorageHandler(&storage);
+            
+            // 🔍 DEBUG: Verifica attachment
+            Serial.println("🔍 StorageHandler attached to RequestsHandler");
+            
+            // CORREZIONE: Dopo storage inizializzato, vai a WiFi
+            eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_INIT_WIFI);
+            break;
+
+        case EVT_REQ_INIT_WIFI: {
+            Serial.println("🔍 WiFi Debug: Starting EVT_REQ_INIT_WIFI");
+
+            WiFi.mode(WIFI_STA);
+            wm.setConnectTimeout(15);
+
+            // CORREZIONE: NON riconfigurare requests qui, è già stato fatto!
+            // Le righe seguenti sono state SPOSTATE in EVT_INIT_STORAGE_SUCCESS
+            // requests.begin(&eventManager);
+            // requests.setDeviceID(&device_id);
+            // requests.setDeviceSecret(&secret);
+            // requests.attachStorageHandler(&storage);
 
             wmPortalStarted = false;
-            // add a custom input field
-            // new (&custom_field) WiFiManagerParameter("customfieldid", "Custom Field Label", "Custom Field Value", customFieldLength,"placeholder=\"Custom Field Placeholder\"");
 
-            // test custom html input type(checkbox)
-            // new (&custom_field) WiFiManagerParameter("customfieldid", "Custom Field Label", "Custom Field Value", customFieldLength,"placeholder=\"Custom Field Placeholder\" type=\"checkbox\""); // custom html type
-
-            // test custom html(radio)
-            // custom_html_code = "<br/><label for='customfieldid'>Custom Field Label</label><input type='radio' name='customfieldid' value='1' checked> One<br><input type='radio' name='customfieldid' value='2'> Two<br><input type='radio' name='customfieldid' value='3'> Three";
-            // new (&custom_field) WiFiManagerParameter(custom_html_code); // custom html input
-
-            // wm.addParameter(&custom_field);
-
-            // id/name, placeholder/prompt, default, length
-            // WiFiManagerParameter deviceIdParameter("device_id", "Device ID:", "test_device_001", 40);
-            // new (&device_id_custom_field) WiFiManagerParameter("device_id", "Device ID:", "test_device_001", 40);
-            // wm.addParameter(&device_id_custom_field);
-
-
-            // wm.setSaveParamsCallback(wifiManagerSaveParamCallback);
-            //
-            // success = wm.autoConnect(); // auto generated AP name from chipid
-            // success = wm.autoConnect("AutoConnectAP"); // anonymous ap
+            // CORREZIONE: Usa il nome AP come nel vecchio codice
             char ap_name[32];
             sprintf(ap_name, "%s%llX", WIFI_AP_NAME_PREFIX, ESP.getEfuseMac());
-            success = wm.autoConnect(ap_name, WIFI_AP_PASSWORD); // password protected ap
+            
+            success = wm.autoConnect(ap_name, WIFI_AP_PASSWORD);
             Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\n", success);
-            // if (!success || (success && wmPortalStarted))
-            if (!success)
+
+            if (!success) {
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_FAILURE);
-            else
-                {
-                // Check how we got here
+            } else {
                 Serial.println(wmPortalStarted ? "🔑 Connected via captive portal" : "📡 Connected using stored credentials");
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_SUCCESS);
-                }
-
-
-
-            // if (!success) {
-            //     Serial.println("Failed to connect or hit timeout");
-            //     // ESP.restart();
-            //     }
-            // else {
-            //     //if you get here you have connected to the WiFi    
-            //     Serial.println("connected...yeey :)");
-            //     }
-
-            // eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_INIT_WIFI_SUCCESS : EVT_INIT_WIFI_FAILURE);
+            }
             break;
-            //
-            //
+        }
+
         case EVT_INIT_WIFI_SUCCESS:
-            //
-            // TODO: handle connect success
-            ws2812fx.setSpeed(2000);
-            ws2812fx.setColor(0x00aa00);
-            ws2812fx.setMode(FX_MODE_FADE);
-            //
+            // CORREZIONE: Dopo WiFi connesso, vai ad autenticazione!
             eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_AUTHENTICATE);
-            //
             break;
-            //
-            //
+
         case EVT_INIT_WIFI_FAILURE:
             Serial.println("[D] EVT_INIT_WIFI_FAILURE");
-            // TODO: handle connect failure
-            ws2812fx.setSpeed(1000);
-            ws2812fx.setMode(FX_MODE_RUNNING_RED_BLUE);
-            //
-            //wm.setConfigPortalBlocking(false);
-            //wm.startConfigPortal();
-            //
             break;
-            //
-            //
+
         case EVT_REQ_AUTHENTICATE:
-            //
+            // CORREZIONE: Questo era il passo MANCANTE!
+            Serial.println("🔐 Authenticating with server...");
+            
+            // Debug delle credenziali prima dell'autenticazione
+            Serial.printf("🔍 Current device_id: '%s' (length: %d)\n", device_id.c_str(), device_id.length());
+            Serial.printf("🔍 Current secret: '%s' (length: %d)\n", 
+                         secret.length() > 0 ? "***SET***" : "***EMPTY***", secret.length());
+            
+            // Verifica che le credenziali siano state passate correttamente al RequestsHandler
+            requests.setDeviceID(&device_id);
+            requests.setDeviceSecret(&secret);
+            
             success = requests.authenticate();
-            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_REQ_FETCH_UPDATE_MANIFEST : EVT_NETWORK_ERROR);
-            //
+            eventManager.queueEvent(EventManager::kEventUser0, 
+                                   success ? EVT_REQ_FETCH_UPDATE_MANIFEST : EVT_NETWORK_ERROR);
             break;
-            //
-            //
+
         case EVT_REQ_FETCH_UPDATE_MANIFEST:
-            //
+            Serial.println("📋 Fetching update manifest...");
             success = requests.fetchUpdateManifest();
-            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_NETWORK_ERROR);
-            //
+            eventManager.queueEvent(EventManager::kEventUser0, 
+                                   success ? EVT_FETCH_UPDATE_MANIFEST_SUCCESS : EVT_NETWORK_ERROR);
             break;
-            //
-            //
+
         case EVT_NETWORK_ERROR:
-            //
             Serial.println("❌ NETWORK ERROR");
-            //
+            // CORREZIONE: Attiva UART anche in caso di errore
+            g_uartActive = true;
+            Serial.println("🟠 UART attivata (network error, si prosegue)");
             break;
-            //
-            //
-        case EVT_FETCH_UPDATE_MANIFEST_SUCCESS:
-            //
-            // Priority 1: Check if there is an ESP32 OTA update (ESP32-S3 compatible)
+
+        case EVT_FETCH_UPDATE_MANIFEST_SUCCESS: {
+            // CORREZIONE: Logica identica al vecchio codice
+            // Priority 1: Check if there is an ESP32 OTA update
             success = requests.checkUpdateFor("esp32");
             if (success) {
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_PERFORM_OTA);
@@ -335,136 +306,193 @@ void eventListener(int eventClass, int eventCode)
                 success = requests.checkUSBFirmwareUpdate();
                 if (success) {
                     eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_DOWNLOAD_USB_FIRMWARE);
+                } else {
+                    // Nessun update → attiva UART
+                    g_uartActive = true;
+                    Serial.println("🟢 UART attivata (no OTA/USB pendenti)");
                 }
             }
-            //
             break;
-            //
-            //
+        }
+
         case EVT_REQ_PERFORM_OTA:
-            //
             success = requests.performOTA();
-            // Note: if OTA succeeds, ESP32 will restart - no further events processed
-            //
+            // Note: if OTA succeeds, ESP32 will restart
             break;
-            //
-            //
+
         case EVT_REQ_DOWNLOAD_USB_FIRMWARE:
-            //
             Serial.println("📦 Starting USB firmware download...");
             ws2812fx.setSpeed(200);
-            ws2812fx.setColor(0x0000ff); // Blue for download
+            ws2812fx.setColor(0x0000ff);
             ws2812fx.setMode(FX_MODE_BLINK);
-            //
+            
             success = requests.downloadUSBFirmware();
-            eventManager.queueEvent(EventManager::kEventUser0, success ? EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS : EVT_DOWNLOAD_USB_FIRMWARE_FAILURE);
-            //
+            eventManager.queueEvent(EventManager::kEventUser0, 
+                                   success ? EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS : EVT_DOWNLOAD_USB_FIRMWARE_FAILURE);
             break;
-            //
-            //
-        case EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS:
-            //
+
+        case EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS: {
             Serial.println("✅ USB firmware download completed successfully!");
-            Serial.println("🔍 POST-DOWNLOAD DEBUG: Checking USB mass storage state...");
             
-            // Print detailed status after download
-            storage.printUSBStatus();
-            
-            // Force aggressive USB refresh for Windows compatibility
-            Serial.println("🔄 Performing Windows-specific USB refresh...");
-            storage.forceUSBRefresh();
-            
-            // Print instructions for Windows
-            Serial.println("📋 WINDOWS DEBUG INSTRUCTIONS:");
-            Serial.println("   1. Open File Explorer (Windows + E)");
-            Serial.println("   2. Look for 'ESP32 FAT16' drive");
-            Serial.println("   3. If not visible, try 'This PC' view");
-            Serial.println("   4. Check Device Manager for USB devices");
-            Serial.println("   5. Look for files: FW_F4V11BIN and VERSIONTXT");
-            
-            // Set LED to indicate success
+            String readmeContent = "ESP32-S3 USB Mass Storage Device\n";
+            readmeContent += "================================\n\n";
+            readmeContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\n";
+            readmeContent += "Device Type: Cogito ESP32 Handler\n";
+            // CORREZIONE: usa minuscolo
+            storage.addFileToUSB("README  TXT", (const uint8_t*)readmeContent.c_str(), readmeContent.length());
+
+            String statusContent = "ESP32-S3 Device Status\n";
+            statusContent += "=====================\n\n";
+            statusContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\n";
+            statusContent += "WiFi Status: " + String(WiFi.isConnected() ? "Connected" : "Disconnected") + "\n";
+            statusContent += "Free Heap: " + String(ESP.getFreeHeap()) + " bytes\n";
+            // CORREZIONE: usa minuscolo
+            storage.addFileToUSB("STATO   TXT", (const uint8_t*)statusContent.c_str(), statusContent.length());
+
             ws2812fx.setSpeed(2000);
-            ws2812fx.setColor(0x00aa00); // Green for success
+            ws2812fx.setColor(0x00aa00);
             ws2812fx.setMode(FX_MODE_FADE);
-            //
+            
+            g_uartActive = true;
+            Serial.println("🟢 UART attivata (download USB completato)");
             break;
-            //
-            //
+        }
+
         case EVT_DOWNLOAD_USB_FIRMWARE_FAILURE:
-            //
             Serial.println("❌ USB firmware download failed, will retry on next boot");
             ws2812fx.setSpeed(500);
-            ws2812fx.setColor(0xaa0000); // Red for failure
+            ws2812fx.setColor(0xaa0000);
             ws2812fx.setMode(FX_MODE_BLINK);
-            //
+            
+            g_uartActive = true;
+            Serial.println("🟠 UART attivata (download USB fallito, si prosegue)");
             break;
-            //
-            //
+
+        case EVT_MSC_WRITE_BEGIN:
+            Serial.println("🟡 MSC WRITE BEGIN - Starting yellow LED");
+            ws2812fx.setColor(0xCCCC00);
+            ws2812fx.setMode(FX_MODE_BLINK);
+            ws2812fx.setSpeed(120);
+            break;
+
+        case EVT_MSC_WRITE_END:
+            Serial.println("🟢 MSC WRITE END - Returning to green LED");
+            ws2812fx.setMode(FX_MODE_STATIC);
+            ws2812fx.setColor(0x007B00);
+            break;
+
+        // Protocol events
         case EVT_PROTOCOL_REQ_GET_TIME:
-            //
             Serial.println("🕒 Processing GET_TIME protocol request");
             protocolHandler.getRemainingTime();
-            //
             break;
-            //
-            //
+
         case EVT_PROTOCOL_REQ_REGISTER_TREATMENT:
-            //
-            Serial.println("💊 Processing REGISTER_TREATMENT protocol request");  
+            Serial.println("💊 Processing REGISTER_TREATMENT protocol request");
             protocolHandler.sendConsumedTime();
-            //
             break;
-            //
-            //
+
         case EVT_PROTOCOL_GET_TIME_SUCCESS:
-            //
             Serial.println("✅ GET_TIME protocol completed successfully");
-            //
             break;
-            //
-            //
+
         case EVT_PROTOCOL_GET_TIME_FAILURE:
-            //
             Serial.println("❌ GET_TIME protocol failed");
-            //
             break;
-            //
-            //
+
         case EVT_PROTOCOL_SEND_TIME_SUCCESS:
-            //
             Serial.println("✅ SEND_TIME protocol completed successfully");
-            //
             break;
-            //
-            //
+
         case EVT_PROTOCOL_SEND_TIME_FAILURE:
-            //
             Serial.println("❌ SEND_TIME protocol failed");
-            //
             break;
-            //
-            //
-        }
+    }
+}
+
+void debugNVSStatus() {
+    Serial.println("🔍 === NVS PARTITION DEBUG ===");
+    
+    const esp_partition_t* nvs_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NULL);
+    if (nvs_partition) {
+        Serial.printf("📀 NVS Partition found: size=%d KB, address=0x%x\n", 
+                     nvs_partition->size / 1024, nvs_partition->address);
     }
 
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_OK) {
+        Serial.println("✅ NVS Flash initialized correctly");
+    } else {
+        Serial.printf("❌ NVS Flash error: %s\n", esp_err_to_name(err));
+    }
 
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
-
-void setup()
-    {
-    Serial.begin(115200);
-    delay(1000);
-    Serial.println("=== ESP32-S3 BOOT DEBUG ===");
+    // CORREZIONE: Verifica namespace "config"
+    nvs_handle_t nvs_handle;
+    esp_err_t nvs_err = nvs_open("config", NVS_READONLY, &nvs_handle);
+    if (nvs_err == ESP_OK) {
+        size_t required_size = 0;
+        nvs_err = nvs_get_str(nvs_handle, "device_id", NULL, &required_size);
+        if (nvs_err == ESP_OK && required_size > 0) {
+            Serial.printf("✅ Device ID found in NVS (size: %d bytes)\n", required_size);
+        } else {
+            Serial.println("⚠️ No Device ID found in NVS");
+        }
+        nvs_close(nvs_handle);
+    }
     
+    Serial.println("🔍 === END NVS DEBUG ===");
+}
+
+void checkLoopTaskStack() {
+    // Debug info per il loop task stack
+    TaskHandle_t loopTaskHandle = xTaskGetCurrentTaskHandle();
+    if (loopTaskHandle != NULL) {
+        // Mostra solo informazioni disponibili
+        Serial.printf("🔍 Current task handle: %p\n", loopTaskHandle);
+        Serial.printf("🔍 Free heap: %d bytes\n", ESP.getFreeHeap());
+        Serial.printf("🔍 Min free heap: %d bytes\n", ESP.getMinFreeHeap());
+
+        // Stack info disponibile solo per task creati esplicitamente
+        // Il loop task di Arduino non può essere modificato dinamicamente
+        Serial.println("ℹ️ Loop task stack size is fixed by Arduino framework");
+    }
+}
+
+void setup() {
+    Serial.begin(115200);
+    unsigned long t0 = millis();
+    while (!Serial && (millis() - t0) < 3000) { delay(10); }
+    if (!Serial) {
+        Serial.end();
+        Serial.begin(115200);
+    }
+    delay(100);
+    Serial.println("=== ESP32-S3 BOOT DEBUG ===");
+
+    esp_reset_reason_t reset_reason = esp_reset_reason();
+    Serial.printf("🔍 Reset reason: %d (%s)\n", reset_reason, getResetReasonString().c_str());
+
+    // Initialize NVS
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+    debugNVSStatus();
+
+    // Setup hardware
+    pinMode(ONBOARD_LED_PIN, OUTPUT);
+    digitalWrite(ONBOARD_LED_PIN, HIGH);
+    delay(120);
+    digitalWrite(ONBOARD_LED_PIN, LOW);
+
     eventManager.addListener(EventManager::kEventUser0, eventListener);
     Serial.println("1. Event listener added");
-    
+
     pinMode(RESET_CREDENTIALS_BUTTON_PIN, INPUT_PULLUP);
     Serial.println("2. GPIO pins configured");
-    
+
     ws2812fx.init();
     ws2812fx.setBrightness(8);
     ws2812fx.setSpeed(1000);
@@ -472,119 +500,111 @@ void setup()
     ws2812fx.setMode(FX_MODE_STATIC);
     ws2812fx.start();
     Serial.println("3. LED initialized");
-    
+
     storage.attachEventManager(&eventManager);
     Serial.println("4. Storage attached");
-    
+
     checkResetWiFiCredentialsButton();
     Serial.println("5. Reset button checked");
-    
-    commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
-    uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
-    uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
-    uartHandler.setTokenCharSeparators((char*)UART_PROTOCOL_SEPARATOR_CHARS);
-    uartHandler.setMessageHandler(uartMessageHandler);
-    uartHandler.begin(&commUart);
-    Serial.println("6. UART handler initialized");
-    
+
+    // CORREZIONE: Usa namespace "config" come nel vecchio codice
+    prefs.begin("config", false);
+    Serial.println("6. Preferences initialized");
+
     protocolHandler.begin(&eventManager, &prefs, &uartHandler);
     Serial.println("7. Protocol handler initialized");
-    
-    // TEMPORARILY DISABLE UART TIMER - IT'S CAUSING REBOOT LOOPS
-    // The timer interrupt is calling UART functions that try to take semaphores
-    // which is not allowed in interrupt context
-    /*
-    msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
-    timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
-    timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
-    timerAlarmEnable(msec_timer); // Enable the alarm
-    */
-    Serial.println("8. UART timer DISABLED to prevent reboot loop");
-    
-    prefs.begin("config", false);
-    Serial.println("9. Preferences initialized");
-    
-    // Simple WiFi manager setup
+
     configureWiFiManager();
-    Serial.println("10. WiFi Manager configured");
-    
+    Serial.println("8. WiFi Manager configured");
+
+    // CORREZIONE: Inizia con EVT_BOOT_COMPLETE come nel vecchio codice
     eventManager.queueEvent(EventManager::kEventUser0, EVT_BOOT_COMPLETE);
-    Serial.println("11. Boot complete event queued");
+    Serial.println("9. Boot complete event queued");
     Serial.println("=== SETUP COMPLETE ===");
-    }
+}
 
-
-// ----------------------------------------------------------------------------
-
-
-void loop()
-    {
-    /*
-    uint32_t now = millis();
-    if (now > next_uart_write_time)
-        {
-        next_uart_write_time = now + 1000;
-        uartHandler.sendMessage("Hello world!");
-        }
-    */
-
-    // Check for serial commands for debugging
+void loop() {
+    // Handle serial commands
     if (Serial.available()) {
         String cmd = Serial.readStringUntil('\n');
         cmd.trim();
-        if (cmd == "usbstatus" || cmd == "usb") {
-            Serial.println("🔍 Manual USB status check requested:");
-            storage.printUSBStatus();
-        } else if (cmd == "refresh" || cmd == "usbrefresh") {
-            Serial.println("🔄 Manual USB refresh requested:");
-            storage.forceUSBRefresh();
-        } else if (cmd == "testwrite" || cmd == "test") {
-            Serial.println("🧪 Testing file write to USB storage:");
-            String testContent = "Test file " + String(millis());
-            bool success = storage.addFileToUSB("TESTBIN", (uint8_t*)testContent.c_str(), testContent.length());
-            Serial.printf("Test write result: %s\n", success ? "SUCCESS" : "FAILED");
-        } else if (cmd == "forcedownload" || cmd == "force") {
-            Serial.println("🔄 Forcing USB firmware download (ignoring version):");
+        cmd.toLowerCase();
+
+        if (cmd == "wipeusb") {
+            Serial.println("🧹 Wiping USB partition first 64KB...");
+            bool ok = storage.wipeUsbPartition();
+            Serial.println(ok ? "✅ Done. Restart ESP32 to initialize FAT32." : "❌ Failed");
+        }
+        else if (cmd == "usbdbg on") {
+            storage.setUsbDebug(true);
+            Serial.println("🔎 USB MSC debug: ON");
+        }
+        else if (cmd == "usbdbg off") {
+            storage.setUsbDebug(false);
+            Serial.println("🔕 USB MSC debug: OFF");
+        }
+        else if (cmd == "status") {
+            Serial.println("📊 SYSTEM STATUS:");
+            Serial.printf("WiFi: %s\n", WiFi.isConnected() ? "Connected" : "Disconnected");
+            Serial.printf("Device ID: %s\n", device_id.c_str());
+            Serial.printf("Secret: %s\n", secret.length() > 0 ? "***SET***" : "***EMPTY***");
+            Serial.printf("Free Heap: %d bytes\n", ESP.getFreeHeap());
+        }
+        else if (cmd == "forcedownload" || cmd == "force") {
+            Serial.println("🔄 Forcing USB firmware download...");
             if (requests.downloadUSBFirmware()) {
                 Serial.println("✅ Forced download completed");
             } else {
                 Serial.println("❌ Forced download failed");
             }
-        } else if (cmd == "windows" || cmd == "win") {
-            Serial.println("🪟 WINDOWS TROUBLESHOOTING:");
-            Serial.println("Current USB MSC status:");
-            storage.printUSBStatus();
-            Serial.println("");
-            Serial.println("Windows-specific checks:");
-            Serial.println("1. Device Manager → Universal Serial Bus controllers");
-            Serial.println("2. Look for 'USB Mass Storage Device'");
-            Serial.println("3. Disk Management (diskmgmt.msc) → Look for ESP32 disk");
-            Serial.println("4. File Explorer → This PC → Look for 'ESP32 FAT16'");
-            Serial.println("5. Try different USB port/cable");
-            Serial.println("");
-            Serial.println("Forcing Windows-compatible refresh...");
-            storage.forceUSBRefresh();
-        } else if (cmd == "help") {
-            Serial.println("📋 Available commands:");
-            Serial.println("  usbstatus, usb - Print USB MSC status");
-            Serial.println("  refresh, usbrefresh - Force USB MSC refresh");
-            Serial.println("  testwrite, test - Write test file to USB");
-            Serial.println("  forcedownload, force - Force firmware download");
-            Serial.println("  windows, win - Windows-specific troubleshooting");
-            Serial.println("  help - Show this help");
+        }
+        else if (cmd.startsWith("dumpsect")) {
+            // comando: dumpsect 0 (dump settore 0)
+            uint32_t lba = 0;
+            if (cmd.length() > 9) {
+                lba = cmd.substring(9).toInt();
+            }
+            Serial.printf("🔍 Dumping sector %u:\n", lba);
+            storage.dumpSector(lba, 1);
+        }
+        else if (cmd.startsWith("selftest")) {
+            // comando: selftest 16 (test LBA 16)
+            uint32_t lba = 16;
+            if (cmd.length() > 9) {
+                lba = cmd.substring(9).toInt();
+            }
+            Serial.printf("🧪 Self-test at LBA %u:\n", lba);
+            bool ok = storage.selfTestMSC(lba);
+            Serial.printf("Result: %s\n", ok ? "✅ PASS" : "❌ FAIL");
+        }
+        else if (cmd == "usbhelp") {
+            Serial.println("🔧 USB DEBUG COMMANDS:");
+            Serial.println("  usbdbg on/off  - Enable/disable USB debug logging");
+            Serial.println("  wipeusb        - Wipe USB partition (force reformat)");
+            Serial.println("  dumpsect [N]   - Hex dump of sector N (default: 0)");
+            Serial.println("  selftest [N]   - Read/write test at LBA N (default: 16)");
+            Serial.println("  status         - Show system status");
+            Serial.println("📝 Per vedere la chiavetta USB da Windows:");
+            Serial.println("  1. Inserire cavo USB ESP32 -> PC");
+            Serial.println("  2. Windows dovrebbe riconoscere drive automaticamente");
+            Serial.println("  3. Se non funziona: 'wipeusb' e riavviare ESP32");
+            Serial.println("  4. Usare 'usbdbg on' per debug dettagliato");
+            Serial.println("  5. Monitorare debug logs per errori");
+        }
+        else if (cmd == "reset") {
+            Serial.println("🔄 Resetting WiFi credentials...");
+            wm.resetSettings();
+            ESP.restart();
         }
     }
     
-    //
-    // triggers ws2812 led update
     ws2812fx.service();
-    //
-    // triggers event manager update
     eventManager.processEvent();
-    //
-    // updates wifi manager
     wm.process();
-    }
-
-
-// ----------------------------------------------------------------------------
+    
+    // Stack overflow prevention - processa files in sospeso
+    requests.processPendingVersionFile();
+    storage.service(); // flush cache se inattiva
+    
+    delay(10);
+}
