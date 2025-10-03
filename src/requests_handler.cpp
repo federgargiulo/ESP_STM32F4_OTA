@@ -243,11 +243,10 @@ bool RequestsHandler::checkUSBFirmwareUpdate() {
         return false;
     }
 
-    String currentVersion = "";
-    // CORREZIONE: usa minuscolo
-    const char* ver83 = "version txt";
-    storageHandler->readFileFromUSB(ver83, currentVersion);
-
+    std::vector<uint8_t> buffer;
+    storageHandler->readStorageFile("version.txt", buffer);
+    String currentVersion = String((const char*)buffer.data(), buffer.size());
+    
     Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\n",
                 currentVersion.c_str(), usbFirmwareVersion.c_str());
 
@@ -370,8 +369,8 @@ bool RequestsHandler::downloadUSBFirmware() {
 
     Serial.printf("📦 Firmware size: %d bytes\n", contentLength);
 
-    // Start streaming write - CORREZIONE: usa minuscolo
-    if (!storageHandler->startUSBFileWrite("app     bin", contentLength)) {
+    // Start streaming write
+    if (!storageHandler->startStorageWrite("app.bin", contentLength)) {
         Serial.println("❌ Failed to start streaming write");
         http.end();
         return false;
@@ -383,7 +382,7 @@ bool RequestsHandler::downloadUSBFirmware() {
     
     if (!buffer) {
         Serial.println("❌ Failed to allocate buffer");
-        storageHandler->finalizeUSBFileWrite();
+        storageHandler->finalizeStorageWrite();
         http.end();
         return false;
     }
@@ -398,7 +397,7 @@ bool RequestsHandler::downloadUSBFirmware() {
             int bytesRead = stream->readBytes(buffer, bytesToRead);
             
             if (bytesRead > 0) {
-                success = storageHandler->writeUSBFileChunk(buffer, bytesRead);
+                success = storageHandler->writeStorageChunk(buffer, bytesRead);
                 totalBytes += bytesRead;
                 
                 // Progress every 10%
@@ -418,9 +417,9 @@ bool RequestsHandler::downloadUSBFirmware() {
     http.end();
 
     if (success && totalBytes == contentLength) {
-        success = storageHandler->finalizeUSBFileWrite();
+        success = storageHandler->finalizeStorageWrite();
     } else {
-        storageHandler->finalizeUSBFileWrite(); // Cleanup
+        storageHandler->finalizeStorageWrite(); // Cleanup
         success = false;
     }
 
@@ -492,8 +491,8 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
     Serial.printf("📦 Total size: %d bytes, downloading in %d byte chunks\n", 
                  contentLength, DOWNLOAD_CHUNK_SIZE);
     
-    // Initialize streaming write - CORREZIONE: usa minuscolo
-    if (!storageHandler->startUSBFileWrite("app     bin", contentLength)) {
+    // Initialize streaming write
+    if (!storageHandler->startStorageWrite("app.bin", contentLength)) {
         Serial.println("❌ Failed to initialize streaming write");
         return false;
     }
@@ -501,7 +500,7 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
     uint8_t* buffer = (uint8_t*)malloc(WRITE_BUFFER_SIZE);
     if (!buffer) {
         Serial.println("❌ Failed to allocate write buffer");
-        storageHandler->finalizeUSBFileWrite();
+        storageHandler->finalizeStorageWrite();
         return false;
     }
     
@@ -531,7 +530,7 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
                 size_t bytesRead = stream->readBytes(buffer, toRead);
                 
                 if (bytesRead > 0) {
-                    success = storageHandler->writeUSBFileChunk(buffer, bytesRead);
+                    success = storageHandler->writeStorageChunk(buffer, bytesRead);
                     chunkDownloaded += bytesRead;
                     totalDownloaded += bytesRead;
                 } else {
@@ -555,7 +554,7 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
     free(buffer);
     
     if (success) {
-        success = storageHandler->finalizeUSBFileWrite();
+        success = storageHandler->finalizeStorageWrite();
     }
     
     return success && (totalDownloaded == contentLength);
@@ -585,9 +584,7 @@ void RequestsHandler::processPendingVersionFile() {
 
     Serial.println("📋 Processing pending VERSION.TXT file creation...");
 
-    // CORREZIONE: usa minuscolo
-    const char* versionFilename = "version txt";
-    bool versionFileResult = storageHandler->addFileToUSB(versionFilename,
+    bool versionFileResult = storageHandler->writeStorageFile("version.txt",
                                                          (const uint8_t*)pendingVersionContent.c_str(),
                                                          pendingVersionContent.length());
 
@@ -602,19 +599,21 @@ void RequestsHandler::processPendingVersionFile() {
 }
 
 // Nome 8.3 esatto (11 chars)
-const char* kAppBin83     = "APP     BIN";  // MAIUSCOLO
-const char* kVersion83    = "VERSION TXT";  // MAIUSCOLO  
-const char* kReadme83     = "README  TXT";  // MAIUSCOLO
-const char* kStatus83     = "STATO   TXT";  // MAIUSCOLO
+// const char* kAppBin83     = "app.bin";
+// const char* kVersion83    = "version.txt";
+// const char* kReadme83     = "readme.txt";
+// const char* kStatus83     = "status.txt";
 
 // Quando avvii lo streaming del firmware:
-// storageHandler->startUSBFileWrite(kAppBin83, totalBytes);
+// storageHandler->startStorageWrite(kAppBin83, totalBytes);
 // ...e poi i chunk e finalize
 
 // Per i file di testo:
-// storageHandler->addFileToUSB(kVersion83, (const uint8_t*)versionContent.c_str(), versionContent.length());
-// storageHandler->addFileToUSB(kReadme83, (const uint8_t*)readmeContent.c_str(), readmeContent.length());
-// storageHandler->addFileToUSB(kStatus83, (const uint8_t*)statusContent.c_str(), statusContent.length());
+// storageHandler->writeStorageFile(kVersion83, (const uint8_t*)versionContent.c_str(), versionContent.length());
+// storageHandler->writeStorageFile(kReadme83, (const uint8_t*)readmeContent.c_str(), readmeContent.length());
+// storageHandler->writeStorageFile(kStatus83, (const uint8_t*)statusContent.c_str(), statusContent.length());
 
 // Per la lettura del VERSION.TXT
-// storageHandler->readFileFromUSB(kVersion83, content);
+// std::vector<uint8_t> buffer;
+// bool readSuccess = storageHandler->readStorageFile(kVersion83, buffer);
+// String versionContent = String((const char*)buffer.data(), buffer.size());

@@ -339,7 +339,7 @@ void eventListener(int eventClass, int eventCode) {
             readmeContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\n";
             readmeContent += "Device Type: Cogito ESP32 Handler\n";
             // CORREZIONE: usa minuscolo
-            storage.addFileToUSB("README  TXT", (const uint8_t*)readmeContent.c_str(), readmeContent.length());
+            storage.writeStorageFile("readme.txt", (const uint8_t*)readmeContent.c_str(), readmeContent.length());
 
             String statusContent = "ESP32-S3 Device Status\n";
             statusContent += "=====================\n\n";
@@ -347,7 +347,7 @@ void eventListener(int eventClass, int eventCode) {
             statusContent += "WiFi Status: " + String(WiFi.isConnected() ? "Connected" : "Disconnected") + "\n";
             statusContent += "Free Heap: " + String(ESP.getFreeHeap()) + " bytes\n";
             // CORREZIONE: usa minuscolo
-            storage.addFileToUSB("STATO   TXT", (const uint8_t*)statusContent.c_str(), statusContent.length());
+            storage.writeStorageFile("status.txt", (const uint8_t*)statusContent.c_str(), statusContent.length());
 
             ws2812fx.setSpeed(2000);
             ws2812fx.setColor(0x00aa00);
@@ -532,7 +532,7 @@ void loop() {
 
         if (cmd == "wipeusb") {
             Serial.println("🧹 Wiping USB partition first 64KB...");
-            bool ok = storage.wipeUsbPartition();
+            bool ok = storage.wipeStoragePartition();
             Serial.println(ok ? "✅ Done. Restart ESP32 to initialize FAT32." : "❌ Failed");
         }
         else if (cmd == "usbdbg on") {
