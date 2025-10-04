@@ -37,6 +37,7 @@ struct BootSector12 {
     char     volume_label[11];
     char     file_system_type[8];
 
+    // boot code (not used) and signature
     uint8_t  boot_code[448];
     uint16_t boot_signature; // 0xAA55
 };
@@ -60,6 +61,17 @@ struct DirEntry {
 
 #pragma pack(pop)
 
+// Types for file operation callbacks
+enum class FileOpType {
+    FILE_CREATE           = 0x01,
+    FILE_DELETE           = 0x02,
+    FILE_RENAMED          = 0x03,
+    FILE_UPDATE           = 0x04
+};
+
+// Callback type for delete operation notification
+typedef void (*fileOpsCallback)(FileOpType op, const char* pfilename, uint32_t psize, const char* nfilename, uint32_t nsize);
+
 struct FileInfo {
     std::string name;     // 8.3 filename in upper case
     uint32_t size;        // file size in bytes
@@ -82,15 +94,21 @@ class FAT12 {
 public:
     FAT12();
 
+    // Initialize with a preallocated disk array pointer of `total_sectors * sec_size` bytes.
+    // root_label max 11 chars. max_entries is number of root dir entries (commonly 512).
     bool begin(uint8_t* arr, uint32_t total_sectors, uint16_t sec_size, const char* root_label, uint16_t max_entries);
-
-    // File ops
+    
+    // Basic file operations (root directory only)
     bool writeFile(const char* filename, const uint8_t* data, uint32_t size);
     bool readFile(const char* filename, std::vector<uint8_t>& out);
     bool deleteFile(const char* filename);
     uint32_t sizeFile(const char* filename);
     std::vector<FileInfo> listFiles();
-
+    
+    // Check for file operations and invoke callback if detected
+    void checkFileOps(uint32_t lba, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb);
+    
+    // Low-level access for tests / external reads
     uint8_t* getSector(uint32_t sector_num);
 
 private:
@@ -99,11 +117,11 @@ private:
     uint32_t disk_sectors = 0;
     uint16_t sector_size = 512;
 
-    // FS layout params
+    // BPB/FS layout parameters (defaults provided if not computed)
     uint8_t fat_tables_num = 2;
     uint16_t sectors_per_cluster = 1;
 
-    // computed
+    // computed values
     uint32_t boot_sector_start = 0;
     uint32_t fat_table_start = 0;
     uint32_t root_dir_start = 0;
@@ -115,12 +133,12 @@ private:
 
     uint16_t max_root_entries = 512;
 
-    // Typed pointers
+    // Typed pointers into disk_array (after offsets computed)
     BootSector12* boot_sector_ptr = nullptr;
-    uint8_t* fat_table = nullptr; // raw pointer to FAT region
+    uint8_t* fat_table = nullptr; // points to primary FAT start
     DirEntry* root_dir = nullptr;
 
-    // Helpers
+    // Internal helpers
     void calculateOffsetsAndTables();
     void format(const char* root_label);
     void createBootSector(const char* root_label);
@@ -141,5 +159,6 @@ private:
     uint16_t getFatEntry(uint16_t cluster);
     void setFatEntry(uint16_t cluster, uint16_t value);
 
+    // constants
     static constexpr uint32_t DIR_ENTRY_SIZE = 32;
 };

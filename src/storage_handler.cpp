@@ -7,6 +7,7 @@
 #include <EventManager.h>
 
 #include "FAT12.h"
+#include "FATUtils.h"
 #include "storage_handler.h"
 
 // USB MSC disk buffer
@@ -80,7 +81,7 @@ bool StorageHandler::begin() {
     // Initialize file entries
     for (int i = 0; i < IDX_COUNT; ++i) {
         const StorageHandler::VF& file = StorageHandler::m_files[i];
-        String pfname = "/" + String(file.name83);
+        String pfname = "/" + String(to83Filename(file.name83));
         
         if (LittleFS.exists(pfname))
             continue; // File already exists in LittleFS
@@ -91,9 +92,9 @@ bool StorageHandler::begin() {
             if (lf) {
                 lf.write((const uint8_t*)buffer.data(), buffer.size());
                 lf.close();
-                if (m_usbDebug) Serial.printf("Saved %s -> LittleFS (%u bytes).\r\n", pfname, (unsigned)buffer.size());
+                if (m_usbDebug) Serial.printf("Saved %s -> LittleFS (%u bytes).\r\n", pfname.c_str(), (unsigned)buffer.size());
             } else {
-                Serial.printf("Error: cannot open %s for writing in LittleFS.\r\n", pfname);
+                Serial.printf("Error: cannot open %s for writing in LittleFS.\r\n", pfname.c_str());
             }
         } else {
             // Text file: write default content to LittleFS
@@ -103,9 +104,9 @@ bool StorageHandler::begin() {
                 if (lf) {
                     lf.write((const uint8_t*)msg, strlen(msg));
                     lf.close();
-                    Serial.printf("Saved %s -> LittleFS (%u bytes).\r\n", pfname, (unsigned)strlen(msg));
+                    Serial.printf("Saved %s -> LittleFS (%u bytes).\r\n", pfname.c_str(), (unsigned)strlen(msg));
                 } else {
-                    if (m_usbDebug) Serial.printf("Error: cannot open %s for writing in LittleFS.\r\n", pfname);
+                    if (m_usbDebug) Serial.printf("Error: cannot open %s for writing in LittleFS.\r\n", pfname.c_str());
                 }
             }
         }
@@ -178,12 +179,13 @@ bool StorageHandler::selfTestMSC(uint32_t lba) {
 // Storage control API
 bool StorageHandler::readStorageFile(const char* filename83, std::vector<uint8_t>& out) {
     // Check if file exists
-    if (!LittleFS.exists(String(filename83))) return false;
+    String fpath = "/" + to83Filename(filename83); // ensure valid 8.3 filename
+    if (!LittleFS.exists(fpath)) return false;
     
     // Open file for reading
-    File file = LittleFS.open(filename83, FILE_READ);
+    File file = LittleFS.open(fpath, FILE_READ);
     if (!file || file.isDirectory()) {
-        Serial.printf("Error durring %s file open.\r\n", filename83);
+        Serial.printf("Error durring %s file open.\r\n", fpath.c_str());
         return false;
     }
 
@@ -201,9 +203,10 @@ bool StorageHandler::readStorageFile(const char* filename83, std::vector<uint8_t
 
 bool StorageHandler::writeStorageFile(const char* filename83, const uint8_t* data, size_t size) {
     // Open file for writeing
-    File file = LittleFS.open(filename83, FILE_WRITE, true);
+    String fpath = "/" + to83Filename(filename83); // ensure valid 8.3 filename
+    File file = LittleFS.open(fpath, FILE_WRITE, true);
     if (!file || file.isDirectory()) {
-        Serial.printf("Error durring %s file open.\r\n", filename83);
+        Serial.printf("Error durring %s file open.\r\n", fpath.c_str());
         return false;
     }
     // Write entire buffer to file
@@ -230,7 +233,8 @@ bool StorageHandler::startStorageWrite(const char* filename, size_t totalSize) {
         return false;
     }
 
-    m_currentPath = String(filename);
+    String fpath = "/" + to83Filename(filename); // ensure valid 8.3 filename
+    m_currentPath = String(fpath);
 
     m_streamFile = LittleFS.open(m_currentPath, FILE_WRITE, true);
     if (!m_streamFile) {
@@ -365,6 +369,18 @@ int32_t StorageHandler::_onRead(uint32_t lba, uint32_t offset, void* buffer, uin
 
 int32_t StorageHandler::_onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
     // if (m_usbDebug) Serial.printf("MSC WRITE: lba: %lu, offset: %lu, bufsize: %lu, 0x%02X\r\n", lba, offset, bufsize);
+    FAT.checkFileOps(lba, buffer, msc_disk + (lba * DISK_SECTOR_SIZE), bufsize, 
+    [](FileOpType op, const char* pname, uint32_t psize, const char* nname, uint32_t nsize) {
+        if (op == FileOpType::FILE_DELETE) {
+            if (m_usbDebug) Serial.printf("Deleted file: %s (%lu bytes)\r\n", pname, psize);
+            String path = "/" + String(pname);
+            if (LittleFS.exists(path)) {
+                if (!LittleFS.remove(path)) {
+                    Serial.printf("Error to remove %s from LittleFS\n", path.c_str());
+                }
+            }
+        }
+    });
     memcpy(msc_disk + (lba * DISK_SECTOR_SIZE) + offset, buffer, bufsize);
     return bufsize;
 }

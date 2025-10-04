@@ -502,6 +502,72 @@ std::vector<FileInfo> FAT12::listFiles() {
     return files;
 }
 
+void FAT12::checkFileOps(uint32_t lba, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb)
+{
+    // If not in root dir region, ignore
+    if (lba < root_dir_start || lba >= root_dir_start + root_dir_sectors) return;
+
+    // Check how many entries fit in the writed sector
+    uint32_t entries = bufsize / sizeof(DirEntry);
+    auto* entriesPtr = reinterpret_cast<DirEntry*>(nbuffer);
+    auto* prevEntriesPtr = reinterpret_cast<DirEntry*>(pbuffer);
+
+    for (uint32_t i = 0; i < entries; i++) {
+        DirEntry* e = &entriesPtr[i];
+        DirEntry* p = &prevEntriesPtr[i];
+
+        auto makeUsed = [](DirEntry* e) {
+            uint8_t c = static_cast<uint8_t>(e->name[0]);
+            return (c != 0x00 && c != 0xE5);
+        };
+
+        auto makeFilename = [this](const DirEntry& e) {
+            std::string base(e.name, e.name + 8);
+            std::string ext(e.name + 8, e.name + 11);
+
+            auto trim = [](std::string& s) {
+                s.erase(std::find_if(s.rbegin(), s.rend(), 
+                    [](unsigned char ch) { return ch != ' '; }).base(),     
+                s.end());
+            };
+
+            trim(base);
+            trim(ext);
+
+            std::string result = base;
+            if (!ext.empty()) {
+                result += ".";
+                result += ext;
+            }
+            return result;
+        };
+
+        bool wasUsed = makeUsed(p);
+        bool isUsed  = makeUsed(e);
+
+        std::string nfinalName = makeFilename(*e);
+        std::string pfinalName = makeFilename(*p);
+        // Determine operation type
+        if (!wasUsed && isUsed) {
+            // New file created
+            if (cb) cb(FileOpType::FILE_CREATE, pfinalName.c_str(), 0, nfinalName.c_str(), e->file_size);
+        }
+        else if (wasUsed && !isUsed) {
+            // File deleted
+            if (cb) cb(FileOpType::FILE_DELETE, pfinalName.c_str(), p->file_size, nfinalName.c_str(), 0);
+        }
+        else if (wasUsed && isUsed) {
+            // File updated
+            if (e->file_size != p->file_size || p->mtime != e->mtime || p->mdate != e->mdate) {
+                if (cb) cb(FileOpType::FILE_UPDATE, pfinalName.c_str(), p->file_size, nfinalName.c_str(), e->file_size);
+            }
+            if (std::memcmp(e->name, p->name, 11) != 0) {
+                if (cb) cb(FileOpType::FILE_RENAMED, pfinalName.c_str(), p->file_size, nfinalName.c_str(), e->file_size);
+            }
+        }
+    }
+}
+
 uint8_t* FAT12::getSector(uint32_t sector_num) {
     if (!disk_array) return nullptr;
     if (sector_num >= disk_sectors) return nullptr;
