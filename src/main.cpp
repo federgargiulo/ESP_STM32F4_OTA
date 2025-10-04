@@ -79,7 +79,7 @@ void checkResetWiFiCredentialsButton() {
     if (digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW) {
         delay(100);
         bool resetButtonPressed = digitalRead(RESET_CREDENTIALS_BUTTON_PIN) == LOW;
-        Serial.printf("🔍 Reset button state: %s (pin %d)\n", 
+        Serial.printf("🔍 Reset button state: %s (pin %d)\r\n", 
                      resetButtonPressed ? "PRESSED" : "NOT_PRESSED", RESET_CREDENTIALS_BUTTON_PIN);
         
         if (resetButtonPressed) {
@@ -103,8 +103,8 @@ void wifiManagerSaveCustomParamsCallback() {
     String input_deviceid = getWMParam("input_deviceid");
     String input_secret = getWMParam("input_secret");
     
-    Serial.printf("PARAM input_deviceid = '%s' (length: %d)\n", input_deviceid.c_str(), input_deviceid.length());
-    Serial.printf("PARAM input_secret = '%s' (length: %d)\n", 
+    Serial.printf("PARAM input_deviceid = '%s' (length: %d)\r\n", input_deviceid.c_str(), input_deviceid.length());
+    Serial.printf("PARAM input_secret = '%s' (length: %d)\r\n", 
                  input_secret.length() > 0 ? "***SET***" : "***EMPTY***", input_secret.length());
     
     // CORREZIONE: Salva con gli stessi nomi del vecchio codice
@@ -142,7 +142,7 @@ void uartMessageHandler(char** tokens, int tokenCount) {
         return;
     }
 
-    Serial.printf("📨 UART Command received: %s (with %d tokens)\n", tokens[0], tokenCount);
+    Serial.printf("📨 UART Command received: %s (with %d tokens)\r\n", tokens[0], tokenCount);
 
     if (strcmp(tokens[0], "TIME") == 0) {
         protocolHandler.handleGetTimeCommand(tokens, tokenCount);
@@ -168,7 +168,7 @@ void uartMessageHandler(char** tokens, int tokenCount) {
         protocolHandler.handleRegisterTreatmentCommand(args, 1);
     }
     else {
-        Serial.printf("❓ Unknown UART command: %s\n", tokens[0]);
+        Serial.printf("❓ Unknown UART command: %s\r\n", tokens[0]);
     }
 }
 
@@ -190,14 +190,14 @@ void eventListener(int eventClass, int eventCode) {
 
             // Enable detailed USB debug logging by default
             if (success) {
-                storage.setUsbDebug(true);
+                // storage.setUsbDebug(true);
                 Serial.println("🔎 USB MSC debug enabled by default");
                 Serial.println("💡 Use 'usbhelp' for USB troubleshooting commands");
             }
 
             // 🔍 DEBUG: Verifica inizializzazione storage
-            Serial.printf("🔍 Storage initialization result: %s\n", success ? "SUCCESS" : "FAILED");
-            Serial.printf("🔍 Storage isInitialized(): %s\n", storage.isInitialized() ? "YES" : "NO");
+            Serial.printf("🔍 Storage initialization result: %s\r\n", success ? "SUCCESS" : "FAILED");
+            Serial.printf("🔍 Storage isInitialized(): %s\r\n", storage.isInitialized() ? "YES" : "NO");
             
             eventManager.queueEvent(EventManager::kEventUser0, 
                                    success ? EVT_INIT_STORAGE_SUCCESS : EVT_INIT_STORAGE_FAILURE);
@@ -211,8 +211,8 @@ void eventListener(int eventClass, int eventCode) {
             requests.setDeviceSecret(&secret);
             
             // 🔍 DEBUG: Verifica storage prima dell'attachment
-            Serial.printf("🔍 Pre-attachment - Storage address: %p\n", &storage);
-            Serial.printf("🔍 Pre-attachment - Storage initialized: %s\n", storage.isInitialized() ? "YES" : "NO");
+            Serial.printf("🔍 Pre-attachment - Storage address: %p\r\n", &storage);
+            Serial.printf("🔍 Pre-attachment - Storage initialized: %s\r\n", storage.isInitialized() ? "YES" : "NO");
             
             requests.attachStorageHandler(&storage);
             
@@ -243,7 +243,7 @@ void eventListener(int eventClass, int eventCode) {
             sprintf(ap_name, "%s%llX", WIFI_AP_NAME_PREFIX, ESP.getEfuseMac());
             
             success = wm.autoConnect(ap_name, WIFI_AP_PASSWORD);
-            Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\n", success);
+            Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\r\n", success);
 
             if (!success) {
                 eventManager.queueEvent(EventManager::kEventUser0, EVT_INIT_WIFI_FAILURE);
@@ -268,8 +268,8 @@ void eventListener(int eventClass, int eventCode) {
             Serial.println("🔐 Authenticating with server...");
             
             // Debug delle credenziali prima dell'autenticazione
-            Serial.printf("🔍 Current device_id: '%s' (length: %d)\n", device_id.c_str(), device_id.length());
-            Serial.printf("🔍 Current secret: '%s' (length: %d)\n", 
+            Serial.printf("🔍 Current device_id: '%s' (length: %d)\r\n", device_id.c_str(), device_id.length());
+            Serial.printf("🔍 Current secret: '%s' (length: %d)\r\n", 
                          secret.length() > 0 ? "***SET***" : "***EMPTY***", secret.length());
             
             // Verifica che le credenziali siano state passate correttamente al RequestsHandler
@@ -334,18 +334,18 @@ void eventListener(int eventClass, int eventCode) {
         case EVT_DOWNLOAD_USB_FIRMWARE_SUCCESS: {
             Serial.println("✅ USB firmware download completed successfully!");
             
-            String readmeContent = "ESP32-S3 USB Mass Storage Device\n";
-            readmeContent += "================================\n\n";
-            readmeContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\n";
-            readmeContent += "Device Type: Cogito ESP32 Handler\n";
+            String readmeContent = "ESP32-S3 USB Mass Storage Device\r\n";
+            readmeContent += "================================\r\n\r\n";
+            readmeContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\r\n";
+            readmeContent += "Device Type: Cogito ESP32 Handler\r\n";
             // CORREZIONE: usa minuscolo
             storage.writeStorageFile("readme.txt", (const uint8_t*)readmeContent.c_str(), readmeContent.length());
 
-            String statusContent = "ESP32-S3 Device Status\n";
-            statusContent += "=====================\n\n";
-            statusContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\n";
-            statusContent += "WiFi Status: " + String(WiFi.isConnected() ? "Connected" : "Disconnected") + "\n";
-            statusContent += "Free Heap: " + String(ESP.getFreeHeap()) + " bytes\n";
+            String statusContent = "ESP32-S3 Device Status\r\n";
+            statusContent += "=====================\r\n\r\n";
+            statusContent += "Firmware Version: " + String(FIRMWARE_VERSION) + "\r\n";
+            statusContent += "WiFi Status: " + String(WiFi.isConnected() ? "Connected" : "Disconnected") + "\r\n";
+            statusContent += "Free Heap: " + String(ESP.getFreeHeap()) + " bytes\r\n";
             // CORREZIONE: usa minuscolo
             storage.writeStorageFile("status.txt", (const uint8_t*)statusContent.c_str(), statusContent.length());
 
@@ -415,7 +415,7 @@ void debugNVSStatus() {
     
     const esp_partition_t* nvs_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NULL);
     if (nvs_partition) {
-        Serial.printf("📀 NVS Partition found: size=%d KB, address=0x%x\n", 
+        Serial.printf("📀 NVS Partition found: size=%d KB, address=0x%x\r\n", 
                      nvs_partition->size / 1024, nvs_partition->address);
     }
 
@@ -423,7 +423,7 @@ void debugNVSStatus() {
     if (err == ESP_OK) {
         Serial.println("✅ NVS Flash initialized correctly");
     } else {
-        Serial.printf("❌ NVS Flash error: %s\n", esp_err_to_name(err));
+        Serial.printf("❌ NVS Flash error: %s\r\n", esp_err_to_name(err));
     }
 
     // CORREZIONE: Verifica namespace "config"
@@ -433,7 +433,7 @@ void debugNVSStatus() {
         size_t required_size = 0;
         nvs_err = nvs_get_str(nvs_handle, "device_id", NULL, &required_size);
         if (nvs_err == ESP_OK && required_size > 0) {
-            Serial.printf("✅ Device ID found in NVS (size: %d bytes)\n", required_size);
+            Serial.printf("✅ Device ID found in NVS (size: %d bytes)\r\n", required_size);
         } else {
             Serial.println("⚠️ No Device ID found in NVS");
         }
@@ -448,9 +448,9 @@ void checkLoopTaskStack() {
     TaskHandle_t loopTaskHandle = xTaskGetCurrentTaskHandle();
     if (loopTaskHandle != NULL) {
         // Mostra solo informazioni disponibili
-        Serial.printf("🔍 Current task handle: %p\n", loopTaskHandle);
-        Serial.printf("🔍 Free heap: %d bytes\n", ESP.getFreeHeap());
-        Serial.printf("🔍 Min free heap: %d bytes\n", ESP.getMinFreeHeap());
+        Serial.printf("🔍 Current task handle: %p\r\n", loopTaskHandle);
+        Serial.printf("🔍 Free heap: %d bytes\r\n", ESP.getFreeHeap());
+        Serial.printf("🔍 Min free heap: %d bytes\r\n", ESP.getMinFreeHeap());
 
         // Stack info disponibile solo per task creati esplicitamente
         // Il loop task di Arduino non può essere modificato dinamicamente
@@ -470,7 +470,7 @@ void setup() {
     Serial.println("=== ESP32-S3 BOOT DEBUG ===");
 
     esp_reset_reason_t reset_reason = esp_reset_reason();
-    Serial.printf("🔍 Reset reason: %d (%s)\n", reset_reason, getResetReasonString().c_str());
+    Serial.printf("🔍 Reset reason: %d (%s)\r\n", reset_reason, getResetReasonString().c_str());
 
     // Initialize NVS
     esp_err_t err = nvs_flash_init();
@@ -545,10 +545,10 @@ void loop() {
         }
         else if (cmd == "status") {
             Serial.println("📊 SYSTEM STATUS:");
-            Serial.printf("WiFi: %s\n", WiFi.isConnected() ? "Connected" : "Disconnected");
-            Serial.printf("Device ID: %s\n", device_id.c_str());
-            Serial.printf("Secret: %s\n", secret.length() > 0 ? "***SET***" : "***EMPTY***");
-            Serial.printf("Free Heap: %d bytes\n", ESP.getFreeHeap());
+            Serial.printf("WiFi: %s\r\n", WiFi.isConnected() ? "Connected" : "Disconnected");
+            Serial.printf("Device ID: %s\r\n", device_id.c_str());
+            Serial.printf("Secret: %s\r\n", secret.length() > 0 ? "***SET***" : "***EMPTY***");
+            Serial.printf("Free Heap: %d bytes\r\n", ESP.getFreeHeap());
         }
         else if (cmd == "forcedownload" || cmd == "force") {
             Serial.println("🔄 Forcing USB firmware download...");
@@ -564,7 +564,7 @@ void loop() {
             if (cmd.length() > 9) {
                 lba = cmd.substring(9).toInt();
             }
-            Serial.printf("🔍 Dumping sector %u:\n", lba);
+            Serial.printf("🔍 Dumping sector %u:\r\n", lba);
             storage.dumpSector(lba, 1);
         }
         else if (cmd.startsWith("selftest")) {
@@ -573,9 +573,9 @@ void loop() {
             if (cmd.length() > 9) {
                 lba = cmd.substring(9).toInt();
             }
-            Serial.printf("🧪 Self-test at LBA %u:\n", lba);
+            Serial.printf("🧪 Self-test at LBA %u:\r\n", lba);
             bool ok = storage.selfTestMSC(lba);
-            Serial.printf("Result: %s\n", ok ? "✅ PASS" : "❌ FAIL");
+            Serial.printf("Result: %s\r\n", ok ? "✅ PASS" : "❌ FAIL");
         }
         else if (cmd == "usbhelp") {
             Serial.println("🔧 USB DEBUG COMMANDS:");

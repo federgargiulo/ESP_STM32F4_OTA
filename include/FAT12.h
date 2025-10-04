@@ -106,7 +106,7 @@ public:
     std::vector<FileInfo> listFiles();
     
     // Check for file operations and invoke callback if detected
-    void checkFileOps(uint32_t lba, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb);
+    void checkFileOps(uint32_t lba, uint32_t offset, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb);
     
     // Low-level access for tests / external reads
     uint8_t* getSector(uint32_t sector_num);

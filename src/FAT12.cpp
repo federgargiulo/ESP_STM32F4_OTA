@@ -9,7 +9,7 @@
 
 // Fixed simple timestamp used for created/modified fields
 static const uint16_t FIXED_YEAR = 2025;
-static const uint8_t  FIXED_MONTH = 7;
+static const uint8_t  FIXED_MONTH = 8;
 static const uint8_t  FIXED_DAY = 1;
 static const uint8_t  FIXED_HOUR = 0;
 static const uint8_t  FIXED_MINUTE = 0;
@@ -331,7 +331,7 @@ bool FAT12::updateRootEntry(DirEntry* entry_ptr, const char* filename,
     localtime_r(&now, &tm_now);
     // If local time is invalid (e.g. not set), use fixed timestamp
     if (now < 3600 * 24) {
-        tm_now.tm_year = FIXED_YEAR - 1900; tm_now.tm_mon = FIXED_MONTH; tm_now.tm_mday = FIXED_DAY;
+        tm_now.tm_year = FIXED_YEAR - 1900; tm_now.tm_mon = FIXED_MONTH - 1; tm_now.tm_mday = FIXED_DAY;
         tm_now.tm_hour = FIXED_HOUR; tm_now.tm_min = FIXED_MINUTE; tm_now.tm_sec = FIXED_SECOND;
     }
 
@@ -502,7 +502,7 @@ std::vector<FileInfo> FAT12::listFiles() {
     return files;
 }
 
-void FAT12::checkFileOps(uint32_t lba, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb)
+void FAT12::checkFileOps(uint32_t lba, uint32_t offset, uint8_t* nbuffer, uint8_t* pbuffer, uint32_t bufsize, fileOpsCallback cb)
 {
     // If not in root dir region, ignore
     if (lba < root_dir_start || lba >= root_dir_start + root_dir_sectors) return;
@@ -515,6 +515,9 @@ void FAT12::checkFileOps(uint32_t lba, uint8_t* nbuffer, uint8_t* pbuffer, uint3
     for (uint32_t i = 0; i < entries; i++) {
         DirEntry* e = &entriesPtr[i];
         DirEntry* p = &prevEntriesPtr[i];
+
+        // if (e->attributes & FILE_ATTR_VOLUME_LABEL) continue;
+        // if (p->attributes & FILE_ATTR_VOLUME_LABEL) continue;
 
         auto makeUsed = [](DirEntry* e) {
             uint8_t c = static_cast<uint8_t>(e->name[0]);

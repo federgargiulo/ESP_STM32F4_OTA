@@ -35,7 +35,7 @@ void ProtocolViaUart::begin(EventManager* eventManager, Preferences* prefs, Uart
   this->serverURL_getRemaining   = API_PROTOCOL_GET_REMAINING_TIME;
   this->serverURL_setConsumedTime = API_PROTOCOL_SET_CONSUMED_TIME;
 
-  Serial.printf("📋 Username: %s\n", this->username.c_str());
+  Serial.printf("📋 Username: %s\r\n", this->username.c_str());
   Serial.println("✅ Protocol via UART initialized");
 }
 
@@ -163,7 +163,7 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
   if (strcmp(cmd, "START") == 0) {
     s_startTimeMs = millis();
     this->treatment = (tokenCount > 1 && tokens[1]) ? String(tokens[1]) : String("");
-    Serial.printf("START (treatment=%s)\n", this->treatment.c_str());
+    Serial.printf("START (treatment=%s)\r\n", this->treatment.c_str());
     // nessuna risposta UART qui (comportamento storico)
     return;
   }
@@ -176,7 +176,7 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
     } else {
       this->timeConsumed = 0; // nessun START precedente
     }
-    Serial.printf("%s: consumed=%d sec (treatment=%s)\n",
+    Serial.printf("%s: consumed=%d sec (treatment=%s)\r\n",
                   cmd, this->timeConsumed, this->treatment.c_str());
 
     // Trigger dell’evento che porta a sendConsumedTime()
@@ -234,5 +234,5 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
   }
 
   // Non previsto
-  Serial.printf("handleRegisterTreatmentCommand: unsupported cmd '%s'\n", cmd);
+  Serial.printf("handleRegisterTreatmentCommand: unsupported cmd '%s'\r\n", cmd);
 }

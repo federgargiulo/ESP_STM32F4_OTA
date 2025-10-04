@@ -4,7 +4,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 
-#define ENABLE_DEMO_FILES  // Include some demo files in the FAT12 image
+// #define ENABLE_DEMO_FILES  // Format LittleFS with demo files on each boot (for debug)
 
 class EventManager;
 

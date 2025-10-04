@@ -126,7 +126,7 @@ uint8_t UartHandler::_charStringSplit(char* input, char* separators, char** toke
 	char* rest = input;
 	while ((token = strtok_r(rest, separators, &rest)))
 		{
-		//printf("%s\n", token);
+		//printf("%s\r\n", token);
 		*tokens++ = token;
 		//Serial.println(token);
 		tokens_count++;

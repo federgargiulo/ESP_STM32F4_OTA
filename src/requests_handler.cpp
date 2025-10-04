@@ -82,9 +82,9 @@ bool RequestsHandler::authenticate() {
     }
 
     Serial.println("🔐 Starting authentication...");
-    Serial.printf("📋 Using Device ID: %s\n", deviceId->c_str());
-    Serial.printf("📋 Using Secret: %s\n", deviceSecret->length() > 0 ? "***SET***" : "***EMPTY***");
-    Serial.printf("📋 Auth URL: %s\n", API_POST_AUTH_URL);
+    Serial.printf("📋 Using Device ID: %s\r\n", deviceId->c_str());
+    Serial.printf("📋 Using Secret: %s\r\n", deviceSecret->length() > 0 ? "***SET***" : "***EMPTY***");
+    Serial.printf("📋 Auth URL: %s\r\n", API_POST_AUTH_URL);
 
     HTTPClient http;
     http.begin(API_POST_AUTH_URL);
@@ -97,22 +97,22 @@ bool RequestsHandler::authenticate() {
     String requestBody;
     serializeJson(doc, requestBody);
     
-    Serial.printf("📤 Request Body: %s\n", requestBody.c_str());
+    Serial.printf("📤 Request Body: %s\r\n", requestBody.c_str());
 
     int httpResponseCode = http.POST(requestBody);
     
-    Serial.printf("📥 HTTP Response Code: %d\n", httpResponseCode);
+    Serial.printf("📥 HTTP Response Code: %d\r\n", httpResponseCode);
     
     if (httpResponseCode == 200) {
         String response = http.getString();
-        Serial.printf("📥 Response Body: %s\n", response.c_str());
-        Serial.printf("📏 Response Length: %d bytes\n", response.length());
+        Serial.printf("📥 Response Body: %s\r\n", response.c_str());
+        Serial.printf("📏 Response Length: %d bytes\r\n", response.length());
         
         JsonDocument responseDoc;
         DeserializationError error = deserializeJson(responseDoc, response);
         
         if (error) {
-            Serial.printf("❌ JSON Parse Error: %s\n", error.c_str());
+            Serial.printf("❌ JSON Parse Error: %s\r\n", error.c_str());
             http.end();
             return false;
         }
@@ -122,13 +122,13 @@ bool RequestsHandler::authenticate() {
         // Debug: stampa tutti i campi del JSON
         Serial.println("📋 JSON Fields:");
         for (JsonPair kv : responseDoc.as<JsonObject>()) {
-            Serial.printf("  - %s: %s\n", kv.key().c_str(), kv.value().as<String>().c_str());
+            Serial.printf("  - %s: %s\r\n", kv.key().c_str(), kv.value().as<String>().c_str());
         }
         
         // CORREZIONE: Usa il metodo moderno invece di containsKey deprecato
         if (responseDoc["token"].is<String>()) {
             authToken = responseDoc["token"].as<String>();
-            Serial.printf("🎫 Auth Token received: %s\n", authToken.length() > 0 ? "***RECEIVED***" : "***EMPTY***");
+            Serial.printf("🎫 Auth Token received: %s\r\n", authToken.length() > 0 ? "***RECEIVED***" : "***EMPTY***");
             
             if (!authToken.isEmpty()) {
                 Serial.println("✅ Authentication successful");
@@ -141,9 +141,9 @@ bool RequestsHandler::authenticate() {
             Serial.println("❌ Authentication failed: no token field in response");
         }
     } else {
-        Serial.printf("❌ HTTP Error: %d\n", httpResponseCode);
+        Serial.printf("❌ HTTP Error: %d\r\n", httpResponseCode);
         String errorResponse = http.getString();
-        Serial.printf("❌ Error Response: %s\n", errorResponse.c_str());
+        Serial.printf("❌ Error Response: %s\r\n", errorResponse.c_str());
     }
     
     http.end();
@@ -168,7 +168,7 @@ bool RequestsHandler::fetchUpdateManifest() {
         return true;
     }
     
-    Serial.printf("❌ Failed to fetch manifest: %d\n", httpResponseCode);
+    Serial.printf("❌ Failed to fetch manifest: %d\r\n", httpResponseCode);
     http.end();
     return false;
 }
@@ -176,7 +176,7 @@ bool RequestsHandler::fetchUpdateManifest() {
 bool RequestsHandler::checkUpdateFor(const char* chipFamily) {
     DeserializationError err = deserializeJson(jsondoc, updateManifest);
     if (err) {
-        Serial.printf("JSON parsing failed: %s\n", err.c_str());
+        Serial.printf("JSON parsing failed: %s\r\n", err.c_str());
         return false;
     }
 
@@ -216,20 +216,20 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily) {
         int cmp = cmpVersions(updateVersion, currentVersion);
 
         if (cmp > 0) {
-            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\n",
+            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\r\n",
                         chipFamily, currentVersion.c_str(), updateVersion.c_str());
             return true;
         } else if (cmp == 0) {
-            Serial.printf("Already up-to-date for '%s': %s\n", chipFamily, currentVersion.c_str());
+            Serial.printf("Already up-to-date for '%s': %s\r\n", chipFamily, currentVersion.c_str());
             return false;
         } else {
-            Serial.printf("Local version newer for '%s'. Current: '%s', available: '%s'\n",
+            Serial.printf("Local version newer for '%s'. Current: '%s', available: '%s'\r\n",
                         chipFamily, currentVersion.c_str(), updateVersion.c_str());
             return false;
         }
     }
 
-    Serial.printf("No manifest entry found for chipFamily '%s'\n", chipFamily);
+    Serial.printf("No manifest entry found for chipFamily '%s'\r\n", chipFamily);
     return false;
 }
 
@@ -244,10 +244,14 @@ bool RequestsHandler::checkUSBFirmwareUpdate() {
     }
 
     std::vector<uint8_t> buffer;
-    storageHandler->readStorageFile("version.txt", buffer);
+    if (!storageHandler->readStorageFile("version.txt", buffer)) {
+        Serial.println("❌ Failed to read current USB firmware version");
+        return true; // Assume update available if we can't read the version
+    }
+
     String currentVersion = String((const char*)buffer.data(), buffer.size());
     
-    Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\n",
+    Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\r\n",
                 currentVersion.c_str(), usbFirmwareVersion.c_str());
 
     int cmp = cmpVersions(usbFirmwareVersion, currentVersion);
@@ -269,7 +273,7 @@ bool RequestsHandler::performOTA() {
     WiFiClient client;
     HTTPClient http;
 
-    Serial.printf("Starting OTA from: '%s'\n", otaURL.c_str());
+    Serial.printf("Starting OTA from: '%s'\r\n", otaURL.c_str());
     http.begin(client, otaURL.c_str());
     
     if (!authToken.isEmpty()) {
@@ -279,7 +283,7 @@ bool RequestsHandler::performOTA() {
 
     int httpCode = http.GET();
     if (httpCode != HTTP_CODE_OK) {
-        Serial.printf("Firmware download failed, HTTP code: %d\n", httpCode);
+        Serial.printf("Firmware download failed, HTTP code: %d\r\n", httpCode);
         http.end();
         return false;
     }
@@ -303,7 +307,7 @@ bool RequestsHandler::performOTA() {
     if (written == contentLength) {
         Serial.println("OTA update written successfully");
     } else {
-        Serial.printf("OTA update failed. Expected: %d, written: %d\n", contentLength, written);
+        Serial.printf("OTA update failed. Expected: %d, written: %d\r\n", contentLength, written);
     }
 
     if (Update.end()) {
@@ -315,7 +319,7 @@ bool RequestsHandler::performOTA() {
             Serial.println("Update not finished? Something went wrong!");
         }
     } else {
-        Serial.printf("Error Occurred. Error #: %d\n", Update.getError());
+        Serial.printf("Error Occurred. Error #: %d\r\n", Update.getError());
     }
 
     http.end();
@@ -344,9 +348,9 @@ bool RequestsHandler::downloadUSBFirmware() {
     }
 
     Serial.println("📥 Starting USB firmware download...");
-    Serial.printf("📋 Firmware: %s\n", usbFirmwareFilename.c_str());
-    Serial.printf("🌐 URL: %s\n", usbFirmwareURL.c_str());
-    Serial.printf("🧠 Free heap: %d bytes\n", ESP.getFreeHeap());
+    Serial.printf("📋 Firmware: %s\r\n", usbFirmwareFilename.c_str());
+    Serial.printf("🌐 URL: %s\r\n", usbFirmwareURL.c_str());
+    Serial.printf("🧠 Free heap: %d bytes\r\n", ESP.getFreeHeap());
     
     HTTPClient http;
     http.setTimeout(30000);
@@ -355,7 +359,7 @@ bool RequestsHandler::downloadUSBFirmware() {
 
     int httpResponseCode = http.GET();
     if (httpResponseCode != 200) {
-        Serial.printf("❌ HTTP error: %d\n", httpResponseCode);
+        Serial.printf("❌ HTTP error: %d\r\n", httpResponseCode);
         http.end();
         return false;
     }
@@ -367,7 +371,7 @@ bool RequestsHandler::downloadUSBFirmware() {
         return false;
     }
 
-    Serial.printf("📦 Firmware size: %d bytes\n", contentLength);
+    Serial.printf("📦 Firmware size: %d bytes\r\n", contentLength);
 
     // Start streaming write
     if (!storageHandler->startStorageWrite("app.bin", contentLength)) {
@@ -404,7 +408,7 @@ bool RequestsHandler::downloadUSBFirmware() {
                 int progressPercent = (totalBytes * 100) / contentLength;
                 static int lastProgress = -1;
                 if (progressPercent != lastProgress && progressPercent % 10 == 0) {
-                    Serial.printf("📥 Progress: %d%% (%d/%d bytes)\n", 
+                    Serial.printf("📥 Progress: %d%% (%d/%d bytes)\r\n", 
                                  progressPercent, totalBytes, contentLength);
                     lastProgress = progressPercent;
                 }
@@ -424,20 +428,20 @@ bool RequestsHandler::downloadUSBFirmware() {
     }
 
     if (success) {
-        Serial.printf("✅ Download completed: %d bytes\n", totalBytes);
+        Serial.printf("✅ Download completed: %d bytes\r\n", totalBytes);
         
         // Schedule VERSION.TXT creation
-        String versionContent = "USB Firmware Version: " + usbFirmwareVersion + "\n";
-        versionContent += "Filename: " + usbFirmwareFilename + "\n"; 
-        versionContent += "Date: " + getFormattedDateTime() + "\n";
-        versionContent += "Size: " + String(totalBytes) + " bytes\n";
+        String versionContent = "USB Firmware Version: " + usbFirmwareVersion + "\r\n";
+        versionContent += "Filename: " + usbFirmwareFilename + "\r\n"; 
+        versionContent += "Date: " + getFormattedDateTime() + "\r\n";
+        versionContent += "Size: " + String(totalBytes) + " bytes\r\n";
         
         pendingVersionFile = true;
         pendingVersionContent = versionContent;
         
         return true;
     } else {
-        Serial.printf("❌ Download failed: %d/%d bytes\n", totalBytes, contentLength);
+        Serial.printf("❌ Download failed: %d/%d bytes\r\n", totalBytes, contentLength);
         return false;
     }
 }
@@ -459,7 +463,7 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
     }
 
     // 🔍 DEBUG: Verifica storageHandler
-    Serial.printf("🔍 StorageHandler pointer: %p\n", storageHandler);
+    Serial.printf("🔍 StorageHandler pointer: %p\r\n", storageHandler);
     if (!storageHandler) {
         Serial.println("❌ StorageHandler is NULL - not attached!");
         return false;
@@ -488,7 +492,7 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
         return false;
     }
     
-    Serial.printf("📦 Total size: %d bytes, downloading in %d byte chunks\n", 
+    Serial.printf("📦 Total size: %d bytes, downloading in %d byte chunks\r\n", 
                  contentLength, DOWNLOAD_CHUNK_SIZE);
     
     // Initialize streaming write
@@ -538,12 +542,12 @@ bool RequestsHandler::downloadUSBFirmwareChunked() {
                 }
             }
             
-            Serial.printf("📥 Chunk %d-%d downloaded (%d%%)\n", 
+            Serial.printf("📥 Chunk %d-%d downloaded (%d%%)\r\n", 
                          (int)totalDownloaded - (int)chunkDownloaded, 
                          (int)totalDownloaded - 1,
                          (int)((totalDownloaded * 100) / contentLength));
         } else {
-            Serial.printf("❌ HTTP Range request failed: %d\n", httpResponseCode);
+            Serial.printf("❌ HTTP Range request failed: %d\r\n", httpResponseCode);
             success = false;
         }
         
@@ -568,7 +572,7 @@ void RequestsHandler::signalCompletion() {
 
 void RequestsHandler::attachStorageHandler(StorageHandler* handler) {
     this->storageHandler = handler;
-    Serial.printf("✅ StorageHandler attached: %p\n", handler);
+    Serial.printf("✅ StorageHandler attached: %p\r\n", handler);
 
     if (handler && handler->isInitialized()) {
         Serial.println("✅ StorageHandler is initialized and ready");

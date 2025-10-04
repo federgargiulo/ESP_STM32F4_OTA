@@ -29,9 +29,9 @@ EventManager* StorageHandler::m_events        = nullptr;
 // Predefined files in the FAT12 filesystem (DOS 8.3 format) only for debug/demos
 StorageHandler::VF StorageHandler::m_files[IDX_COUNT] = {
     { "app.bin", 'b', 0, 256*1024 },  // 256KB max size
-    { "version.txt", 't', "VERSION=0.0\n", 0 },
-    { "status.txt", 't', "Device Status: OK\n", 0 },
-    { "readme.txt", 't', "ESP32-S3 Virtual FAT16 (Read-Only to Host)\nAPP.BIN will appear here after OTA download.\n", 0 },
+    { "version.txt", 't', "VERSION=0.0\r\n", 0 },
+    { "status.txt", 't', "Device Status: OK\r\n", 0 },
+    { "readme.txt", 't', "ESP32-S3 Virtual FAT16 (Read-Only to Host)\r\nAPP.BIN will appear here after OTA download.\r\n", 0 },
 };
 #endif
 
@@ -77,6 +77,7 @@ bool StorageHandler::begin() {
 #ifdef ENABLE_DEMO_FILES
     // Wipe existing LittleFS partition
     wipeStoragePartition();
+    if (m_usbDebug) Serial.println("LittleFS partition wiped successfully.");
 
     // Initialize file entries
     for (int i = 0; i < IDX_COUNT; ++i) {
@@ -86,9 +87,11 @@ bool StorageHandler::begin() {
         if (LittleFS.exists(pfname))
             continue; // File already exists in LittleFS
 
+        Serial.printf("Creating demo file: %s\r\n", pfname.c_str());
+
         if (file.type == 'b') {
             std::vector<uint8_t> buffer(file.size, 0xF0); // dummy data
-            File lf = LittleFS.open(pfname, FILE_WRITE, true);
+            File lf = LittleFS.open(pfname, FILE_WRITE);
             if (lf) {
                 lf.write((const uint8_t*)buffer.data(), buffer.size());
                 lf.close();
@@ -100,7 +103,7 @@ bool StorageHandler::begin() {
             // Text file: write default content to LittleFS
             const char* msg = file.text;
             if (msg) {
-                File lf = LittleFS.open(pfname, FILE_WRITE, true);
+                File lf = LittleFS.open(pfname, FILE_WRITE);
                 if (lf) {
                     lf.write((const uint8_t*)msg, strlen(msg));
                     lf.close();
@@ -155,13 +158,14 @@ void StorageHandler::dumpSector(uint32_t lba, uint32_t count) {
 
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t L = lba + i;
-        Serial.printf("— LBA %lu —\n", (unsigned long)L);
+        Serial.printf("— LBA %lu —\r\n", (unsigned long)L);
+        size_t base = (size_t)L * DISK_SECTOR_SIZE;
         for (int r = 0; r < DISK_SECTOR_SIZE; r += 16) {
             Serial.printf("%04X: ", r);
-            for (int c = 0; c < 16; ++c) Serial.printf("%02X ", msc_disk[r + c]);
+            for (int c = 0; c < 16; ++c) Serial.printf("%02X ", msc_disk[base + r + c]);
             Serial.print("  ");
             for (int c = 0; c < 16; ++c) {
-                char ch = msc_disk[r + c];
+                char ch = msc_disk[base + r + c];
                 Serial.print((ch >= 32 && ch < 127) ? ch : '.');
             }
             Serial.println();
@@ -182,6 +186,8 @@ bool StorageHandler::readStorageFile(const char* filename83, std::vector<uint8_t
     String fpath = "/" + to83Filename(filename83); // ensure valid 8.3 filename
     if (!LittleFS.exists(fpath)) return false;
     
+    if (m_usbDebug) Serial.printf("Reading file: %s\r\n", fpath.c_str());
+
     // Open file for reading
     File file = LittleFS.open(fpath, FILE_READ);
     if (!file || file.isDirectory()) {
@@ -197,6 +203,8 @@ bool StorageHandler::readStorageFile(const char* filename83, std::vector<uint8_t
     }
 
     file.close();
+    
+    // if (m_usbDebug) Serial.printf("Read %u bytes from %s\r\n", (unsigned)out.size(), filename83);
 
     return true;
 }
@@ -204,9 +212,12 @@ bool StorageHandler::readStorageFile(const char* filename83, std::vector<uint8_t
 bool StorageHandler::writeStorageFile(const char* filename83, const uint8_t* data, size_t size) {
     // Open file for writeing
     String fpath = "/" + to83Filename(filename83); // ensure valid 8.3 filename
-    File file = LittleFS.open(fpath, FILE_WRITE, true);
+
+    if (m_usbDebug) Serial.printf("Reading file: %s\r\n", fpath.c_str());
+
+    File file = LittleFS.open(fpath, FILE_WRITE);
     if (!file || file.isDirectory()) {
-        Serial.printf("Error durring %s file open.\r\n", fpath.c_str());
+        Serial.printf("Error during %s file open.\r\n", fpath.c_str());
         return false;
     }
     // Write entire buffer to file
@@ -214,9 +225,11 @@ bool StorageHandler::writeStorageFile(const char* filename83, const uint8_t* dat
     file.close();
 
     if (written != size) {
-        Serial.printf("Only %u bytse on %u correctly written in %s\n", (unsigned)written, (unsigned)size, filename83);
+        Serial.printf("Only %u bytes on %u correctly written in %s\r\n", (unsigned)written, (unsigned)size, filename83);
         return false;
     }
+
+    // if (m_usbDebug) Serial.printf("Wrote %u bytes to %s\r\n", (unsigned)written, filename83);
 
     // Sync files from LittleFS to FAT12
     return syncStorageToFat();
@@ -236,16 +249,16 @@ bool StorageHandler::startStorageWrite(const char* filename, size_t totalSize) {
     String fpath = "/" + to83Filename(filename); // ensure valid 8.3 filename
     m_currentPath = String(fpath);
 
-    m_streamFile = LittleFS.open(m_currentPath, FILE_WRITE, true);
+    m_streamFile = LittleFS.open(m_currentPath, FILE_WRITE);
     if (!m_streamFile) {
-        Serial.printf("startStorageWrite: failed to open %s\n", m_currentPath.c_str());
+        Serial.printf("startStorageWrite: failed to open %s\r\n", m_currentPath.c_str());
         return false;
     }
 
     m_streamTotal = totalSize;
     m_streamWritten = 0;
 
-    Serial.printf("startStorageWrite: %s (expected %u bytes)\n", 
+    if (m_usbDebug) Serial.printf("startStorageWrite: %s (expected %u bytes)\r\n", 
                   m_currentPath.c_str(), (unsigned)totalSize);
     
     if (m_events) m_events->queueEvent(EventManager::kEventUser0, 1004); // EVT_MSC_WRITE_BEGIN
@@ -262,10 +275,13 @@ bool StorageHandler::writeStorageChunk(const uint8_t* data, size_t len) {
     m_streamWritten += written;
 
     if (written != len) {
-        Serial.printf("writeStorageChunk: partial write (%u/%u)\n", 
+        Serial.printf("writeStorageChunk: partial write (%u/%u)\r\n", 
                       (unsigned)written, (unsigned)len);
         return false;
     }
+
+    // if (m_usbDebug) Serial.printf("writeStorageChunk: %s wrote %u bytes (%u/%u)\r\n", 
+    //               m_currentPath.c_str(), (unsigned)written, (unsigned)m_streamWritten, (unsigned)m_streamTotal);
 
     return true;
 }
@@ -287,10 +303,13 @@ bool StorageHandler::finishStorageWrite(bool commit) {
         size_t finalSize = f.size();
         f.close();
 
-        Serial.printf("finishStorageWrite: %s final size=%u (expected=%u)\n",
+        if (m_usbDebug) Serial.printf("finishStorageWrite: %s final size=%u (expected=%u)\r\n",
                       m_currentPath.c_str(), (unsigned)finalSize, (unsigned)m_streamTotal);
+
         if (m_events) m_events->queueEvent(EventManager::kEventUser0, 1005); // EVT_MSC_WRITE_END
-        return true;
+        
+        // Sync files from LittleFS to FAT12
+        return syncStorageToFat();
     } else {
         Serial.println("finishStorageWrite: commit=false, discarding changes");
         return false;
@@ -328,7 +347,7 @@ bool StorageHandler::syncStorageToFat() {
     // Iterate over all files in LittleFS and copy them to FAT
     File file = root.openNextFile();
     while (file) {
-        String fname = String(file.name());
+        String fname = String(file.name()); if (fname.startsWith("/")) fname = fname.substring(1);
         size_t fsize = file.size();
         if (m_usbDebug) Serial.printf("Found LittleFS file: %s (%u bytes)\r\n", fname.c_str(), (unsigned)fsize);
 
@@ -342,10 +361,12 @@ bool StorageHandler::syncStorageToFat() {
             }
         }
 
+        // Close current file
+        file.close();
+
         // Write to FAT filesystem
         if (!FAT.writeFile(fname.c_str(), buf.data(), fsize)) {
             Serial.printf("Error: cannot write %s into FAT image.\r\n", fname.c_str());
-            return false;
         } else {
             if (m_usbDebug) Serial.printf("Copied %s -> FAT image\r\n", fname.c_str());
         }
@@ -369,14 +390,14 @@ int32_t StorageHandler::_onRead(uint32_t lba, uint32_t offset, void* buffer, uin
 
 int32_t StorageHandler::_onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
     // if (m_usbDebug) Serial.printf("MSC WRITE: lba: %lu, offset: %lu, bufsize: %lu, 0x%02X\r\n", lba, offset, bufsize);
-    FAT.checkFileOps(lba, buffer, msc_disk + (lba * DISK_SECTOR_SIZE), bufsize, 
+    FAT.checkFileOps(lba, offset, buffer, msc_disk + (lba * DISK_SECTOR_SIZE), bufsize, 
     [](FileOpType op, const char* pname, uint32_t psize, const char* nname, uint32_t nsize) {
         if (op == FileOpType::FILE_DELETE) {
             if (m_usbDebug) Serial.printf("Deleted file: %s (%lu bytes)\r\n", pname, psize);
             String path = "/" + String(pname);
             if (LittleFS.exists(path)) {
                 if (!LittleFS.remove(path)) {
-                    Serial.printf("Error to remove %s from LittleFS\n", path.c_str());
+                    Serial.printf("Error to remove %s from LittleFS\r\n", path.c_str());
                 }
             }
         }
