@@ -54,10 +54,15 @@ void uartMessageHandler(char** tokens, int tokenCount);
 void eventListener(int eventClass, int eventCode);
 void debugNVSStatus();
 
-// Implementazione funzioni
-void IRAM_ATTR msecTimerCallback() {
-    // UART callback disabled for debugging
+volatile bool uartReadyFlag = false;
+
+void IRAM_ATTR msecTimerCallback()
+{
+    // Perform your millisecond-timed task here
+    uartReadyFlag = true;  // solo un flag, ISR-safe
 }
+
+
 
 String getResetReasonString() {
     switch (esp_reset_reason()) {
@@ -137,11 +142,11 @@ void configureWiFiManager() {
 }
 
 void uartMessageHandler(char** tokens, int tokenCount) {
+    
     if (tokenCount == 0) {
         Serial.println("⚠️ Empty UART message received");
         return;
     }
-
     Serial.printf("📨 UART Command received: %s (with %d tokens)\r\n", tokens[0], tokenCount);
 
     if (strcmp(tokens[0], "TIME") == 0) {
@@ -511,8 +516,30 @@ void setup() {
     prefs.begin("config", false);
     Serial.println("6. Preferences initialized");
 
+
+    commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
+    uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
+    uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
+    uartHandler.setTokenCharSeparators((char*)UART_PROTOCOL_SEPARATOR_CHARS);
+    uartHandler.setMessageHandler(uartMessageHandler);
+    uartHandler.begin(&commUart);
+    Serial.println("6.1 UART handler initialized");
+    
     protocolHandler.begin(&eventManager, &prefs, &uartHandler);
     Serial.println("7. Protocol handler initialized");
+
+    // TEMPORARILY DISABLE UART TIMER - IT'S CAUSING REBOOT LOOPS
+    // The timer interrupt is calling UART functions that try to take semaphores
+    // which is not allowed in interrupt context
+
+    msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
+    timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
+    timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
+    timerAlarmEnable(msec_timer); // Enable the alarm
+
+    
+    Serial.println("8. UART timer DISABLED to prevent reboot loop");
+    
 
     configureWiFiManager();
     Serial.println("8. WiFi Manager configured");
@@ -598,6 +625,11 @@ void loop() {
         }
     }
     
+    if (uartReadyFlag) {
+        uartReadyFlag = false;
+        uartHandler.doReceive(); // ora è sicuro, eseguito in task principale
+    }
+
     ws2812fx.service();
     eventManager.processEvent();
     wm.process();

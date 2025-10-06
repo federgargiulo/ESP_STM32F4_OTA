@@ -16,13 +16,16 @@
 #define RESET_BUTTON_PIN                40
 #define RESET_CREDENTIALS_BUTTON_PIN    40  // AGGIUNTO: alias per compatibilità
 
-// UART pins
-#define UART1_TX_GPIO                   17
-#define UART1_RX_GPIO                   16
+#define UART_TX_GPIO                    17
+#define UART_RX_GPIO                    16
+#define UART_BAUDRATE                   115200
+#define UART_MODE                       SERIAL_8N1
+#define UART_RX_BUFFER_SIZE	            128
+#define UART_TX_BUFFER_SIZE	            128
+#define UART_PROTOCOL_SOL_CHAR          0x02
+#define UART_PROTOCOL_EOL_CHAR          0x03
+#define UART_PROTOCOL_TERMINATION_CHAR  '/'
+#define UART_PROTOCOL_SEPARATOR_CHARS   "/:"
 
-// UART buffer sizes
-#define UART_RX_BUFFER_SIZE             512
-#define UART_TX_BUFFER_SIZE             256
-#define UART_PROTOCOL_SEPARATOR_CHARS   " ,;"
 
 #endif
