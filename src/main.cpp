@@ -516,31 +516,21 @@ void setup() {
     prefs.begin("config", false);
     Serial.println("6. Preferences initialized");
 
-
     commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
     uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
     uartHandler.setPacketTerminationChar(UART_PROTOCOL_TERMINATION_CHAR);
     uartHandler.setTokenCharSeparators((char*)UART_PROTOCOL_SEPARATOR_CHARS);
     uartHandler.setMessageHandler(uartMessageHandler);
     uartHandler.begin(&commUart);
-    Serial.println("6.1 UART handler initialized");
-    
+
     protocolHandler.begin(&eventManager, &prefs, &uartHandler);
-    Serial.println("7. Protocol handler initialized");
-
-    // TEMPORARILY DISABLE UART TIMER - IT'S CAUSING REBOOT LOOPS
-    // The timer interrupt is calling UART functions that try to take semaphores
-    // which is not allowed in interrupt context
-
+    
     msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
     timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
     timerAlarmWrite(msec_timer, 10000, true); // 10ms interval, repeat
     timerAlarmEnable(msec_timer); // Enable the alarm
-
+    Serial.println("7. UART Protocol handler initialized");
     
-    Serial.println("8. UART timer DISABLED to prevent reboot loop");
-    
-
     configureWiFiManager();
     Serial.println("8. WiFi Manager configured");
 

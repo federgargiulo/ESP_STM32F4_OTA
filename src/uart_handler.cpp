@@ -15,7 +15,7 @@ void UartHandler::begin(HardwareSerial* serial)
 
 
 void UartHandler::doReceive()
-	{
+{
 	if (!this->initialized)
 		return;
 	//
@@ -56,11 +56,10 @@ void UartHandler::doReceive()
 				}
 			}
 		}
-	}
+}
 
 
 // -----------------------------------------------------------------------------
-
 
 
 void UartHandler::_processIncomingPacket()
@@ -71,16 +70,13 @@ void UartHandler::_processIncomingPacket()
 		// packet checksum is valid, overwriting checksum byte with end-of-string ('\0')
 		this->rxBuffer[this->packetLength - 1] = '\0';
 		this->packetLength--;
+		// splits message in tokens
+		int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
+		// then calls external message handler callback
+		this->onMessageCallback(this->bufferTokens, tokenCount);
 	}
 	else
-	{
 		Serial.println("MISMATCH\r\n");
-	}
-
-	// splits message in tokens
-	int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
-	// then calls external message handler callback
-	this->onMessageCallback(this->bufferTokens, tokenCount);
 }
 
 
