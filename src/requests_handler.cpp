@@ -39,59 +39,22 @@ static void splitVersionNums(const String& norm, std::vector<long>& out) {
 
 static int cmpVersions(const String& a, const String& b) 
 {
-    Serial.println("********************************************************");
-    // DEBUG: Stampiamo le versioni originali ricevute
-    Serial.println("Comparing versions:");
-    Serial.print("  a = "); Serial.println(a);
-    Serial.print("  b = "); Serial.println(b);
-
-    // DEBUG: Normalizziamo le versioni (es. rimuovere zeri iniziali, trattini, ecc.)
     String normA = normalizeVersion(a);
     String normB = normalizeVersion(b);
-    Serial.print("  normA = "); Serial.println(normA);
-    Serial.print("  normB = "); Serial.println(normB);
-
-    // DEBUG: Convertiamo le stringhe normalizzate in vettori di numeri
+    
     std::vector<long> numsA, numsB;
     splitVersionNums(normA, numsA);
     splitVersionNums(normB, numsB);
-
-    // DEBUG: Stampiamo i vettori numerici ottenuti
-    Serial.print("  numsA = ");
-    for (long n : numsA) { Serial.print(n); Serial.print(" "); }
-    Serial.println();
-
-    Serial.print("  numsB = ");
-    for (long n : numsB) { Serial.print(n); Serial.print(" "); }
-    Serial.println();
-
-    // DEBUG: Determiniamo la lunghezza massima tra i due vettori
+    
     size_t maxLen = max(numsA.size(), numsB.size());
-    Serial.print("  maxLen = "); Serial.println(maxLen);
-
-    // DEBUG: Confrontiamo elemento per elemento
+    
     for (size_t i = 0; i < maxLen; i++) {
-        long valA = (i < numsA.size()) ? numsA[i] : 0; // Se mancano elementi, assumiamo 0
+        long valA = (i < numsA.size()) ? numsA[i] : 0;
         long valB = (i < numsB.size()) ? numsB[i] : 0;
-
-        Serial.print("  Comparing index "); Serial.println(i);
-        Serial.print("    valA = "); Serial.println(valA);
-        Serial.print("    valB = "); Serial.println(valB);
-
-        if (valA < valB) {
-            Serial.println("    Result: a < b → return -1");
-            return -1;
-        }
-        if (valA > valB) {
-            Serial.println("    Result: a > b → return 1");
-            return 1;
-        }
-        Serial.println("    Equal at this index → continue");
+        
+        if (valA < valB) return -1;
+        if (valA > valB) return 1;
     }
-
-    // DEBUG: Tutti i componenti sono uguali
-    Serial.println("  Versions are equal → return 0");
-    Serial.println("********************************************************");
     return 0;
 }
 
@@ -300,12 +263,15 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
     return false;
 }
 
-bool RequestsHandler::checkUSBFirmwareUpdate() {
-    if (usbFirmwareVersion.isEmpty()) {
+bool RequestsHandler::checkUSBFirmwareUpdate() 
+{
+    if (usbFirmwareVersion.isEmpty()) 
+    {
         Serial.println("📦 No USB firmware info in manifest");
         return false;
     }
-    if (!storageHandler) {
+    if (!storageHandler) 
+    {
         Serial.println("❌ StorageHandler not attached");
         return false;
     }
