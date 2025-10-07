@@ -47,6 +47,9 @@ A Bash script that:
 
 Usage examples:
 
+// Setup UART correctly before send commands
+stty -F /dev/ttyUSB0 115200 cs8 -cstopb -parenb
+
 chmod +x send_uart.sh
 ./send_uart.sh /dev/ttyUSB0 "TIME/"
 ./send_uart.sh /dev/ttyUSB0 "START:TREAT1/"
