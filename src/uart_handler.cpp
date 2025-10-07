@@ -64,21 +64,24 @@ void UartHandler::doReceive()
 
 
 void UartHandler::_processIncomingPacket()
-	{
-	/*Serial.print("[UartHandler] received line: ");
-	Serial.println(this->rxBuffer);*/
+{
 	if (this->_validatePacketChecksum())
-		{
+	{
+		Serial.println("MATCH\r\n");
 		// packet checksum is valid, overwriting checksum byte with end-of-string ('\0')
 		this->rxBuffer[this->packetLength - 1] = '\0';
 		this->packetLength--;
-		//
-		// splits message in tokens
-		int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
-		// then calls external message handler callback
-		this->onMessageCallback(this->bufferTokens, tokenCount);
-		}
 	}
+	else
+	{
+		Serial.println("MISMATCH\r\n");
+	}
+
+	// splits message in tokens
+	int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
+	// then calls external message handler callback
+	this->onMessageCallback(this->bufferTokens, tokenCount);
+}
 
 
 
@@ -116,7 +119,7 @@ void UartHandler::sendMessage(const char* payload)
 
 
 uint8_t UartHandler::_charStringSplit(char* input, char* separators, char** tokens)
-	{
+{
 	//char str[] ="CMD|TEST|ARGUMENT|1";
 	Serial.print("INPUT string: ");
 	Serial.println(input);
@@ -132,14 +135,14 @@ uint8_t UartHandler::_charStringSplit(char* input, char* separators, char** toke
 		tokens_count++;
 		}
 	return tokens_count;
-	}
+}
 
 
 // -----------------------------------------------------------------------------
 
 
 uint8_t UartHandler::_computeChecksum(const char* source, uint16_t length)
-	{
+{
 	uint8_t csum = 0;
 	//
 	for (uint16_t i = 0; i < length; i++)
@@ -150,23 +153,31 @@ uint8_t UartHandler::_computeChecksum(const char* source, uint16_t length)
 		csum += 10;
 	//
 	return csum;
-	}
+}
 
 
 // -----------------------------------------------------------------------------
 
 
 bool UartHandler::_validatePacketChecksum()
-	{
-	// valid packet length must be at least 2 bytes (data + 1 byte of checksum)
-	if (this->packetLength < 2)
-		return false;
-	//
-	// computes incoming packet checksum
-	// NOTE: packetLength includes also the last byte (checksum) 
-	return (this->rxBuffer[this->packetLength - 1] == this->_computeChecksum(this->rxBuffer, this->packetLength - 1));
-	}
+{
+    // valid packet length must be at least 2 bytes (data + 1 byte of checksum)
+    if (this->packetLength < 2)
+        return false;
 
+    // checksum ricevuto dal pacchetto (ultimo byte)
+    uint8_t receivedChecksum = this->rxBuffer[this->packetLength - 1];
+
+    // checksum calcolato sul payload (tutti i byte tranne l'ultimo)
+    uint8_t calculatedChecksum = this->_computeChecksum(this->rxBuffer, this->packetLength - 1);
+
+    // stampa debug
+    Serial.printf("Checksum received: 0x%02X, calculated: 0x%02X\r\n",
+                  receivedChecksum, calculatedChecksum);
+
+    // confronto
+    return (receivedChecksum == calculatedChecksum);
+}
 
 // -----------------------------------------------------------------------------
 
