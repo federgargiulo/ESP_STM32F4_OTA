@@ -37,23 +37,61 @@ static void splitVersionNums(const String& norm, std::vector<long>& out) {
     }
 }
 
-static int cmpVersions(const String& a, const String& b) {
+static int cmpVersions(const String& a, const String& b) 
+{
+    Serial.println("********************************************************");
+    // DEBUG: Stampiamo le versioni originali ricevute
+    Serial.println("Comparing versions:");
+    Serial.print("  a = "); Serial.println(a);
+    Serial.print("  b = "); Serial.println(b);
+
+    // DEBUG: Normalizziamo le versioni (es. rimuovere zeri iniziali, trattini, ecc.)
     String normA = normalizeVersion(a);
     String normB = normalizeVersion(b);
-    
+    Serial.print("  normA = "); Serial.println(normA);
+    Serial.print("  normB = "); Serial.println(normB);
+
+    // DEBUG: Convertiamo le stringhe normalizzate in vettori di numeri
     std::vector<long> numsA, numsB;
     splitVersionNums(normA, numsA);
     splitVersionNums(normB, numsB);
-    
+
+    // DEBUG: Stampiamo i vettori numerici ottenuti
+    Serial.print("  numsA = ");
+    for (long n : numsA) { Serial.print(n); Serial.print(" "); }
+    Serial.println();
+
+    Serial.print("  numsB = ");
+    for (long n : numsB) { Serial.print(n); Serial.print(" "); }
+    Serial.println();
+
+    // DEBUG: Determiniamo la lunghezza massima tra i due vettori
     size_t maxLen = max(numsA.size(), numsB.size());
-    
+    Serial.print("  maxLen = "); Serial.println(maxLen);
+
+    // DEBUG: Confrontiamo elemento per elemento
     for (size_t i = 0; i < maxLen; i++) {
-        long valA = (i < numsA.size()) ? numsA[i] : 0;
+        long valA = (i < numsA.size()) ? numsA[i] : 0; // Se mancano elementi, assumiamo 0
         long valB = (i < numsB.size()) ? numsB[i] : 0;
-        
-        if (valA < valB) return -1;
-        if (valA > valB) return 1;
+
+        Serial.print("  Comparing index "); Serial.println(i);
+        Serial.print("    valA = "); Serial.println(valA);
+        Serial.print("    valB = "); Serial.println(valB);
+
+        if (valA < valB) {
+            Serial.println("    Result: a < b → return -1");
+            return -1;
+        }
+        if (valA > valB) {
+            Serial.println("    Result: a > b → return 1");
+            return 1;
+        }
+        Serial.println("    Equal at this index → continue");
     }
+
+    // DEBUG: Tutti i componenti sono uguali
+    Serial.println("  Versions are equal → return 0");
+    Serial.println("********************************************************");
     return 0;
 }
 
@@ -150,8 +188,10 @@ bool RequestsHandler::authenticate() {
     return false;
 }
 
-bool RequestsHandler::fetchUpdateManifest() {
-    if (!authenticate()) {
+bool RequestsHandler::fetchUpdateManifest() 
+{
+    if (!authenticate()) 
+    {
         return false;
     }
 
@@ -161,7 +201,8 @@ bool RequestsHandler::fetchUpdateManifest() {
 
     int httpResponseCode = http.GET();
     
-    if (httpResponseCode == 200) {
+    if (httpResponseCode == 200) 
+    {
         updateManifest = http.getString();
         Serial.println("✅ Update manifest fetched");
         http.end();
@@ -173,7 +214,22 @@ bool RequestsHandler::fetchUpdateManifest() {
     return false;
 }
 
-bool RequestsHandler::checkUpdateFor(const char* chipFamily) {
+String extractUsbFirmwareVersion(const String& manifestContent) 
+{
+    const String versionPrefix = "USB Firmware Version:";
+    int startIndex = manifestContent.indexOf(versionPrefix);
+    if (startIndex < 0) 
+        return ""; // Prefix not found
+
+    int endIndex = manifestContent.indexOf('\n', startIndex);
+    if (endIndex < 0) 
+        endIndex = manifestContent.length(); // No newline, take until end
+
+    return manifestContent.substring(startIndex, endIndex);
+}
+
+bool RequestsHandler::checkUpdateFor(const char* chipFamily) 
+{
     DeserializationError err = deserializeJson(jsondoc, updateManifest);
     if (err) {
         Serial.printf("JSON parsing failed: %s\r\n", err.c_str());
@@ -201,32 +257,43 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily) {
             usbFirmwareMD5 = usbFw["md5"].as<String>();
         }
 
-        String currentVersion = FIRMWARE_VERSION;
-        Preferences prefs;
-        prefs.begin(PREF_NS, true);
-        String storedVer = prefs.getString(PREF_ESP32_VER, "");
-        prefs.end();
-
-        if (storedVer.length() > 0) {
-            if (cmpVersions(storedVer, currentVersion) > 0) {
-                currentVersion = storedVer;
-            }
+        // fetch current version from version.txt
+        if (usbFirmwareVersion.isEmpty()) {
+            Serial.println("📦 No USB firmware info in manifest");
+            return false;
+        }
+        if (!storageHandler) {
+            Serial.println("❌ StorageHandler not attached");
+            return false;
         }
 
-        int cmp = cmpVersions(updateVersion, currentVersion);
+        std::vector<uint8_t> buffer;
+        if (!storageHandler->readStorageFile("version.txt", buffer)) 
+        {
+            Serial.println("❌ Failed to read current USB firmware version");
+            return true; // Assume update available if we can't read the version
+        }
 
-        if (cmp > 0) {
-            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\r\n",
-                        chipFamily, currentVersion.c_str(), updateVersion.c_str());
+        String currentVersion = extractUsbFirmwareVersion(String((const char*)buffer.data(), buffer.size()));
+
+        int cmp = cmpVersions(usbFirmwareVersion, currentVersion);
+
+        if (cmp > 0) 
+        {
+            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\r\n", chipFamily, currentVersion.c_str(), updateVersion.c_str());
             return true;
-        } else if (cmp == 0) {
+        } 
+        else if (cmp == 0) 
+        {
             Serial.printf("Already up-to-date for '%s': %s\r\n", chipFamily, currentVersion.c_str());
             return false;
-        } else {
-            Serial.printf("Local version newer for '%s'. Current: '%s', available: '%s'\r\n",
-                        chipFamily, currentVersion.c_str(), updateVersion.c_str());
-            return false;
+        } 
+        else 
+        {
+            Serial.printf("Local version newer for '%s'. Current: '%s', available: '%s'\r\n", chipFamily, currentVersion.c_str(), updateVersion.c_str());
         }
+        
+        return false;
     }
 
     Serial.printf("No manifest entry found for chipFamily '%s'\r\n", chipFamily);
@@ -244,21 +311,24 @@ bool RequestsHandler::checkUSBFirmwareUpdate() {
     }
 
     std::vector<uint8_t> buffer;
-    if (!storageHandler->readStorageFile("version.txt", buffer)) {
+    if (!storageHandler->readStorageFile("version.txt", buffer)) 
+    {
         Serial.println("❌ Failed to read current USB firmware version");
         return true; // Assume update available if we can't read the version
     }
 
-    String currentVersion = String((const char*)buffer.data(), buffer.size());
+    String currentVersion = extractUsbFirmwareVersion(String((const char*)buffer.data(), buffer.size()));
     
-    Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\r\n",
-                currentVersion.c_str(), usbFirmwareVersion.c_str());
+    Serial.printf("📦 USB firmware check - Current: '%s', Available: '%s'\r\n", currentVersion.c_str(), usbFirmwareVersion.c_str());
 
     int cmp = cmpVersions(usbFirmwareVersion, currentVersion);
-    if (currentVersion.isEmpty() || cmp > 0) {
+    if (currentVersion.isEmpty() || cmp > 0) 
+    {
         Serial.println("📦 USB firmware update available!");
         return true;
-    } else {
+    } 
+    else 
+    {
         Serial.println("📦 USB firmware already up-to-date");
         return false;
     }
