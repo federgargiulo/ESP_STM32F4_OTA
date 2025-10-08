@@ -181,14 +181,29 @@ String extractUsbFirmwareVersion(const String& manifestContent)
 {
     const String versionPrefix = "USB Firmware Version:";
     int startIndex = manifestContent.indexOf(versionPrefix);
-    if (startIndex < 0) 
+    if (startIndex < 0)
         return ""; // Prefix not found
 
+    // Move index to the end of the prefix
+    startIndex += versionPrefix.length();
+
+    // Skip any spaces after the prefix
+    while (startIndex < manifestContent.length() && isspace(manifestContent[startIndex])) {
+        startIndex++;
+    }
+
+    // Find the end of the line
     int endIndex = manifestContent.indexOf('\n', startIndex);
-    if (endIndex < 0) 
+    if (endIndex < 0)
         endIndex = manifestContent.length(); // No newline, take until end
 
-    return manifestContent.substring(startIndex, endIndex);
+    // Extract only the version substring
+    String version = manifestContent.substring(startIndex, endIndex);
+
+    // Trim trailing spaces or carriage returns
+    version.trim();
+
+    return version;
 }
 
 bool RequestsHandler::checkUpdateFor(const char* chipFamily) 
@@ -219,41 +234,27 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
             usbFirmwareURL = usbFw["url"].as<String>();
             usbFirmwareMD5 = usbFw["md5"].as<String>();
         }
-
-        // fetch current version from version.txt
-        if (usbFirmwareVersion.isEmpty()) {
-            Serial.println("📦 No USB firmware info in manifest");
-            return false;
-        }
-        if (!storageHandler) {
-            Serial.println("❌ StorageHandler not attached");
+        
+        if (updateVersion.isEmpty()) {
+            Serial.println("📦 No OTA firmware info in manifest");
             return false;
         }
 
-        std::vector<uint8_t> buffer;
-        if (!storageHandler->readStorageFile("version.txt", buffer)) 
-        {
-            Serial.println("❌ Failed to read current USB firmware version");
-            return true; // Assume update available if we can't read the version
-        }
-
-        String currentVersion = extractUsbFirmwareVersion(String((const char*)buffer.data(), buffer.size()));
-
-        int cmp = cmpVersions(usbFirmwareVersion, currentVersion);
+        int cmp = cmpVersions(FIRMWARE_VERSION, updateVersion);
 
         if (cmp > 0) 
         {
-            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\r\n", chipFamily, currentVersion.c_str(), updateVersion.c_str());
+            Serial.printf("Found update for '%s'. Current: '%s', update: '%s'\r\n", chipFamily, FIRMWARE_VERSION, updateVersion.c_str());
             return true;
         } 
         else if (cmp == 0) 
         {
-            Serial.printf("Already up-to-date for '%s': %s\r\n", chipFamily, currentVersion.c_str());
+            Serial.printf("Already up-to-date for '%s': %s\r\n", chipFamily, FIRMWARE_VERSION);
             return false;
         } 
         else 
         {
-            Serial.printf("Local version newer for '%s'. Current: '%s', available: '%s'\r\n", chipFamily, currentVersion.c_str(), updateVersion.c_str());
+            Serial.printf("📦 Local version newer for '%s'. Current: '%s', available: '%s'\r\n", chipFamily, FIRMWARE_VERSION, updateVersion.c_str());
         }
         
         return false;
@@ -276,6 +277,7 @@ bool RequestsHandler::checkUSBFirmwareUpdate()
         return false;
     }
 
+    // fetch current version from version.txt
     std::vector<uint8_t> buffer;
     if (!storageHandler->readStorageFile("version.txt", buffer)) 
     {
