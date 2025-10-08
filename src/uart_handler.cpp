@@ -53,6 +53,9 @@ void UartHandler::doReceive()
 				if (this->rxBufferPtr < (UART_RX_BUFFER_SIZE - 1))
 					this->rxBufferPtr++;
 				this->packetLength++; // increases packet length counter
+				if (this->packetLength > sizeof(this->txBuffer))
+				{
+					this->reading = 0; // stop if overflow
 				}
 			}
 		}
@@ -91,21 +94,20 @@ void UartHandler::sendMessage(const char* payload)
 	//		[0] : this->start_of_packet_char
 	//		[1] : length, in bytes, of message payload (including termination char)
 	//		[..]: message payload (including termination char)
-	//		[]  : message checksum
+	//		[]  : checksum of lenght + payload and termination char
 	//		[]  : this->end_of_packet_char
 	//
 	// writes start_of_packet_char on uart
 	this->serial->write(this->start_of_packet_char);
 	//
 	// writes message payload and termination char in tx buffer, getting the total length
-	uint8_t payloadLength = sprintf(this->txBuffer + 1, "%s%c", payload, this->packet_termination_char);
+	uint8_t payloadLength = snprintf(this->txBuffer + 1, sizeof(this->txBuffer) - 2, "%s%c", payload, this->packet_termination_char);
 	// writes total payload length in byte 0
 	this->txBuffer[0] = payloadLength;
-	// stores checksum after payload
-	this->txBuffer[payloadLength + 1] = this->_computeChecksum(this->txBuffer + 1, payloadLength);
-	//
-	// writes payload on uart (including extra byte of checksum)
-	this->serial->write(this->txBuffer, payloadLength + 1);
+	// compute and store checksum (of length + payload)
+	this->txBuffer[payloadLength + 1] = this->_computeChecksum(this->txBuffer, payloadLength + 1);
+	// send message: [length][payload+termination][checksum]
+	this->serial->write(this->txBuffer, payloadLength + 2);
 	// writes end_of_packet_char on uart
 	this->serial->write(this->end_of_packet_char);
 	}
