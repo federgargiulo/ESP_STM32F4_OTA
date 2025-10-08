@@ -1,0 +1,44 @@
+cmd = "TIME/"
+call sendCommand
+end
+
+; ============================================================
+; Function: sendCommand
+; Purpose : Send a serial command with the format:
+;           [0x02][LEN]<PAYLOAD><CRC>[0x03]
+;
+; Details:
+;   - LEN  = number of ASCII characters in the payload
+;   - CRC  = (LEN + all ASCII byte values of payload) mod 256
+;   - If CRC == 0, 2, or 3 → add 10
+; ============================================================
+:sendCommand
+    ; Calculate payload length
+    strlen cmd
+    ; uses global variable 'cmd'
+    len = result
+
+    ; Initialize checksum with LEN (include LEN in CRC calculation)
+    csum = len % 256
+
+    ; Loop through all characters in payload and sum ASCII values
+    for i 0 (len - 1)
+        pos = i + 1
+        strcopy cmd pos 1 ch
+        str2code val ch
+        csum = (csum + val) % 256
+    next
+
+    ; Adjust checksum if invalid (0, 2, or 3)
+    if (csum == 0) || (csum == 2) || (csum == 3) then
+        csum = csum + 10
+    endif
+
+    ; --- SERIAL TRANSMISSION SEQUENCE ---
+    send #2              ; STX = 0x02
+    send len             ; LEN = payload length (as one byte)
+    send cmd             ; PAYLOAD string
+    send csum            ; checksum
+    send #3              ; ETX = 0x03
+
+    return

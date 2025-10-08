@@ -149,7 +149,9 @@ void uartMessageHandler(char** tokens, int tokenCount) {
     }
     Serial.printf("📨 UART Command received: %s (with %d tokens)\r\n", tokens[0], tokenCount);
 
-    if (strcmp(tokens[0], "TIME") == 0) {
+    if (strcmp(tokens[0], "AL") == 0) {
+        uartHandler.sendMessage("ACK");
+    } else if (strcmp(tokens[0], "TIME") == 0) {
         protocolHandler.handleGetTimeCommand(tokens, tokenCount);
     }
     else if (strcmp(tokens[0], "START") == 0) {

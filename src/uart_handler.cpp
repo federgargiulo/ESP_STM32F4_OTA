@@ -42,7 +42,7 @@ void UartHandler::doReceive()
 			}
 		else
 			{
-			if (inByte == this->end_of_packet_char) // received end of message character
+			if (this->packetLength > 0 && inByte == this->end_of_packet_char) // received end of message character
 				{
 				this->reading = 0;
 				this->_processIncomingPacket();
@@ -64,19 +64,19 @@ void UartHandler::doReceive()
 
 void UartHandler::_processIncomingPacket()
 {
+	Serial.printf("UART (<len><payload><crc>) lenght = %d\r\n", this->packetLength - 1);
 	if (this->_validatePacketChecksum())
 	{
-		Serial.println("MATCH\r\n");
+		Serial.println("Valid Checksum Received");
 		// packet checksum is valid, overwriting checksum byte with end-of-string ('\0')
-		this->rxBuffer[this->packetLength - 1] = '\0';
-		this->packetLength--;
+		this->rxBuffer[--this->packetLength] = '\0';
 		// splits message in tokens
-		int tokenCount = this->_charStringSplit(this->rxBuffer, this->separator_chars, this->bufferTokens);
+		int tokenCount = this->_charStringSplit(this->rxBuffer + 1, this->separator_chars, this->bufferTokens);
 		// then calls external message handler callback
 		this->onMessageCallback(this->bufferTokens, tokenCount);
 	}
 	else
-		Serial.println("MISMATCH\r\n");
+		Serial.println("Invalid Checksum Received");
 }
 
 
@@ -116,10 +116,7 @@ void UartHandler::sendMessage(const char* payload)
 
 uint8_t UartHandler::_charStringSplit(char* input, char* separators, char** tokens)
 {
-	//char str[] ="CMD|TEST|ARGUMENT|1";
-	Serial.print("INPUT string: ");
-	Serial.println(input);
-	//
+	Serial.printf("INPUT string: %s\r\n", input);
 	unsigned char tokens_count = 0;
 	char* token;
 	char* rest = input;
@@ -157,8 +154,8 @@ uint8_t UartHandler::_computeChecksum(const char* source, uint16_t length)
 
 bool UartHandler::_validatePacketChecksum()
 {
-    // valid packet length must be at least 2 bytes (data + 1 byte of checksum)
-    if (this->packetLength < 2)
+    // valid packet length must be at least 3 bytes (len + data + 1 byte of checksum)
+    if (this->packetLength < 3)
         return false;
 
     // checksum ricevuto dal pacchetto (ultimo byte)
