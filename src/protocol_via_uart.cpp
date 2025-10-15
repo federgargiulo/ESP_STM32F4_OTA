@@ -195,22 +195,28 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
 
   // ---- Legacy: CONN → "CNN:<0|1|2>/"
   if (strcmp(cmd, "CONN") == 0) {
+    Serial.println("comando ricevuto CONN: checking WiFi status...");
     int level = 0; // 0 = no WiFi
     if (WiFi.status() == WL_CONNECTED) {
       level = 1;   // 1 = WiFi OK
       // 2 = WiFi + backend OK (test minimo via get-remaining-time)
       HTTPClient http;
       http.begin(this->serverURL_getRemaining);
+      Serial.printf("CONN: sending get-remaining-time request to %s", this->serverURL_getRemaining.c_str());
       http.addHeader("Content-Type", "application/json");
       StaticJsonDocument<192> j;
       j["username"] = this->username;
       j["password"] = this->devicePassword;
-      String b; serializeJson(j, b);
+      String b; 
+      serializeJson(j, b);
+      Serial.printf("CONN: get-remaining-time request body: %s\r\n", b.c_str());
       int code = http.POST(b);
+      Serial.printf("CONN: get-remaining-time returned code %d\r\n", code);
       if (code == 200) level = 2;
       http.end();
     }
     if (this->uartHandler) {
+      Serial.printf("CONN: sending level %d\r\n", level);
       char msg[16];
       snprintf(msg, sizeof(msg), "CNN:%d", level);
       this->uartHandler->sendMessage(msg);
@@ -219,10 +225,12 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
   }
 
   // ---- Alias moderno opzionale: REGISTER_TREATMENT:<treat>:<sec>
-  if (strcmp(cmd, "REGISTER_TREATMENT") == 0) {
+  if (strcmp(cmd, "CONS") == 0) {
+    Serial.printf("CONS: received with %d tokens\r\n", tokenCount);
     if (tokenCount >= 3 && tokens[1] && tokens[2]) {
-      this->treatment    = String(tokens[1]);
-      this->timeConsumed = atoi(tokens[2]);
+      this->treatment    = String(tokens[2]);
+      this->timeConsumed = atoi(tokens[1]);
+      Serial.printf("CONS: treatment=%s, consumed=%d sec\r\n", this->treatment.c_str(), this->timeConsumed);
     } else {
       // fallback: consuma 0s se non specificato
       this->timeConsumed = 0;

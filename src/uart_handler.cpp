@@ -59,6 +59,7 @@ void UartHandler::doReceive()
 				}
 			}
 		}
+	}
 }
 
 

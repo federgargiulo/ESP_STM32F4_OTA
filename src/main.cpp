@@ -171,8 +171,13 @@ void uartMessageHandler(char** tokens, int tokenCount) {
         uartHandler.sendMessage("ACK");
     }
     else if (strcmp(tokens[0], "CONN") == 0) {
-        char* args[2] = { (char*)"CONN", nullptr };
-        protocolHandler.handleRegisterTreatmentCommand(args, 1);
+       // char* args[2] = { (char*)"CONN", nullptr };
+       Serial.printf("📨 UART Command to be handled: %s (with %d tokens)\r\n", tokens[0], 1)   ;
+        protocolHandler.handleRegisterTreatmentCommand(tokens, 1);
+    }
+    else if (strcmp(tokens[0], "CONS") == 0) {
+       Serial.printf("📨 UART Command to be handled: %s (with %d tokens)\r\n", tokens[0], tokenCount);
+        protocolHandler.handleRegisterTreatmentCommand(tokens, 3);
     }
     else {
         Serial.printf("❓ Unknown UART command: %s\r\n", tokens[0]);
