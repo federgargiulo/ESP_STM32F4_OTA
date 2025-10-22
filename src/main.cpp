@@ -16,6 +16,7 @@
 #include <exception>
 #include "esp_task_wdt.h"
 #include "esp_pthread.h"
+#include <cstring>  // ← aggiungi questa include
 
 // Oggetti globali
 WS2812FX ws2812fx = WS2812FX(1, ONBOARD_LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -28,13 +29,20 @@ ProtocolViaUart protocolHandler;
 // WiFiManager e parametri
 WiFiManager wm;
 bool wmPortalStarted = false;
-String device_id;
-String secret;
-String custom_html_code;
-WiFiManagerParameter custom_html;
+String PayPerUseUser;
+String PayPerUsePass;
+String ota_device_id;
+String ota_secret;
+WiFiManagerParameter paramPayperuseUser;
+WiFiManagerParameter paramPayperusePass;
+WiFiManagerParameter paramOtaDeviceId;
+WiFiManagerParameter paramOtaDeviceSecret;
+WiFiManagerParameter paramAdminPwd;
 
 // CORREZIONE: Usa namespace "config" come nel vecchio codice
 Preferences prefs;
+
+
 
 // Hardware
 hw_timer_t* msec_timer;
@@ -53,6 +61,7 @@ void configureWiFiManager();
 void uartMessageHandler(char** tokens, int tokenCount);
 void eventListener(int eventClass, int eventCode);
 void debugNVSStatus();
+void reloadSetupFormFields();   // forward declaration
 
 volatile bool uartReadyFlag = false;
 
@@ -103,42 +112,114 @@ String getWMParam(String name) {
 }
 
 void wifiManagerSaveCustomParamsCallback() {
-    Serial.println("[CALLBACK] saveParamCallback fired");
-    
-    String input_deviceid = getWMParam("input_deviceid");
-    String input_secret = getWMParam("input_secret");
-    
-    Serial.printf("PARAM input_deviceid = '%s' (length: %d)\r\n", input_deviceid.c_str(), input_deviceid.length());
-    Serial.printf("PARAM input_secret = '%s' (length: %d)\r\n", 
-                 input_secret.length() > 0 ? "***SET***" : "***EMPTY***", input_secret.length());
-    
-    // CORREZIONE: Salva con gli stessi nomi del vecchio codice
-    prefs.putString("device_id", input_deviceid);
-    prefs.putString("secret", input_secret);
-    
-    Serial.println("✅ Credentials saved to NVS");
-    
-    // Aggiorna anche le variabili globali
-    device_id = input_deviceid;
-    secret = input_secret;
+    if (!wm.server) return;
+
+    if (!wm.server->hasArg("verify_password")) {
+        wm.server->send(400, "text/html",
+            "<html><body><h2>Admin password missing</h2>"
+            "<a href='/param'>Back</a></body></html>");
+        wm.server->client().stop();
+        reloadSetupFormFields();
+        return;
+    }
+
+    String adminPwd = wm.server->arg("verify_password");
+    adminPwd.trim();
+
+    if (adminPwd != "brerabrera") {
+        wm.server->send(403, "text/html",
+            "<html><body style='font-family:sans-serif;text-align:center;padding-top:2em'>"
+            "<h2 style='color:#c00'>❌ Wrong admin password</h2>"
+            "<p>Credentials have NOT been saved.</p>"
+            "<a href='/param'>Back to Setup</a>"
+            "</body></html>");
+        wm.server->client().stop();
+        reloadSetupFormFields();
+        return;
+    }
+
+    String newPayPerUseUser = wm.server->arg("input_user_payperuse");
+    String newPayPerUsePass = wm.server->arg("input_pass_payperuse");
+    String newOtaDeviceId = wm.server->arg("input_deviceid_ota");
+    String newOtaSecret   = wm.server->arg("input_device_secret_ota");
+
+    prefs.putString("newPPUUser",     newPayPerUseUser);
+    Serial.printf("⚠️ Preferences updated with new credentials user: %s\r\n", newPayPerUseUser.c_str());
+    prefs.putString("newPPUPass",     newPayPerUsePass);
+    prefs.putString("newOtaDeviceId",     newOtaDeviceId);
+    prefs.putString("newOtaSecret", newOtaSecret);
+
+    PayPerUseUser  = newPayPerUseUser;
+    PayPerUsePass  = newPayPerUsePass;
+    ota_device_id = newOtaDeviceId;
+    ota_secret    = newOtaSecret;
+
+    protocolHandler.updateCredentials(PayPerUseUser, PayPerUsePass);
+    requests.setDeviceID(&ota_device_id);
+    requests.setDeviceSecret(&ota_secret);
+
+    wm.server->send(200, "text/html",
+        "<html><body style='font-family:sans-serif;text-align:center;padding-top:2em'>"
+        "<h2>✅ Credentials saved</h2>"
+        "<meta http-equiv='refresh' content='2;url=/param'>"
+        "<p>Redirecting...</p>"
+        "<a href='/param'>Back</a>"
+        "</body></html>");
+    wm.server->client().stop();
+
+    Serial.println("✅ Credentials saved via Setup page");
+    reloadSetupFormFields();
+}
+
+void reloadSetupFormFields() {
+    auto applyValue = [](WiFiManagerParameter &param, const String &value) {
+        const size_t bufLen = param.getValueLength();
+        if (bufLen == 0) return;
+        char *buf = const_cast<char*>(param.getValue());
+        if (!buf) return;
+        std::snprintf(buf, bufLen, "%s", value.c_str());
+    };
+
+    applyValue(paramPayperuseUser,   PayPerUseUser);
+    applyValue(paramPayperusePass,   PayPerUsePass);
+    applyValue(paramOtaDeviceId,   ota_device_id);
+    applyValue(paramOtaDeviceSecret, ota_secret);
+    applyValue(paramAdminPwd,   "");  // svuota il campo password admin
 }
 
 void configureWiFiManager() {
-    // CORREZIONE: Leggi dalle preferenze con namespace "config"
-    device_id = prefs.getString("device_id", "");
-    secret = prefs.getString("secret", "");
+    PayPerUseUser  = prefs.getString("newPPUUser",  "");
+    PayPerUsePass  = prefs.getString("newPPUPass",  "");
+    ota_device_id = prefs.getString("newOtaDeviceId",  "");
+    ota_secret    = prefs.getString("newOtaSecret", "");
 
-    // CORREZIONE: Usa la stessa struttura HTML del vecchio codice
-    custom_html_code = "<h2>Advanced Settings</h2><label for='input_deviceid'>Device ID:</label><input type='text' name='input_deviceid' value='" + device_id + "'/><label for='input_secret'>Secret:</label><input type='text' name='input_secret' value='" + secret + "'/>";
-    new (&custom_html) WiFiManagerParameter(custom_html_code.c_str());
-    wm.addParameter(&custom_html);
+    new (&paramPayperuseUser)   WiFiManagerParameter("input_user_payperuse",   "PayPerUse username",    PayPerUseUser.c_str(),  32);
+    new (&paramPayperusePass)   WiFiManagerParameter("input_pass_payperuse",   "PayPerUse password",    PayPerUsePass.c_str(),  32, "type='password'");
+    new (&paramOtaDeviceId)   WiFiManagerParameter("input_deviceid_ota",    "Device ID",        ota_device_id.c_str(), 32);
+    new (&paramOtaDeviceSecret)WiFiManagerParameter("input_device_secret_ota","Device secret",  ota_secret.c_str(),    64, "type='password'");
+    new (&paramAdminPwd)   WiFiManagerParameter("verify_password",   "Admin password",   "",                16, "type='password'");
+
+    wm.addParameter(&paramPayperuseUser);
+    wm.addParameter(&paramPayperusePass);
+    wm.addParameter(&paramOtaDeviceId);
+    wm.addParameter(&paramOtaDeviceSecret);
+    wm.addParameter(&paramAdminPwd);
+
+    // mostra un pulsante “Manage Credentials” nel menu principale
+    std::vector<const char*> menu = {"wifi","param","info","exit","update"};
+    wm.setMenu(menu);
+    wm.setCustomMenuHTML(
+      "<div style='margin:12px 0;text-align:center'>"
+      "<a style='display:inline-block;width:100%;padding:10px;background:#0a7;color:#fff;"
+      "text-decoration:none;border-radius:4px;font-size:16px' >"
+      "🔐 Manage Credentials</a></div>"
+    );
 
     wm.setSaveParamsCallback(wifiManagerSaveCustomParamsCallback);
-
-    wm.setAPCallback([](WiFiManager* wm) {
+    wm.setAPCallback([](WiFiManager*) {
         wmPortalStarted = true;
-        Serial.println("⚡ Captive portal started!");
     });
+ 
 }
 
 void uartMessageHandler(char** tokens, int tokenCount) {
@@ -150,7 +231,10 @@ void uartMessageHandler(char** tokens, int tokenCount) {
     Serial.printf("📨 UART Command received: %s (with %d tokens)\r\n", tokens[0], tokenCount);
 
     if (strcmp(tokens[0], "AL") == 0) {
-        uartHandler.sendMessage("ACK");
+        char msg[32];
+        msg[0] = 0x02;
+        msg[1] = 1+sprintf((char *)&(msg[2]), "ACK");
+        uartHandler.sendMessage(msg);
     } else if (strcmp(tokens[0], "TIME") == 0) {
         protocolHandler.handleGetTimeCommand(tokens, tokenCount);
     }
@@ -219,9 +303,9 @@ void eventListener(int eventClass, int eventCode) {
             // CORREZIONE: SOLO ADESSO configura requests con storage inizializzato
             Serial.println("🔧 Configuring RequestsHandler with initialized storage...");
             requests.begin(&eventManager);
-            requests.setDeviceID(&device_id);
-            requests.setDeviceSecret(&secret);
-            
+            requests.setDeviceID(&ota_device_id);
+            requests.setDeviceSecret(&ota_secret);
+
             // 🔍 DEBUG: Verifica storage prima dell'attachment
             Serial.printf("🔍 Pre-attachment - Storage address: %p\r\n", &storage);
             Serial.printf("🔍 Pre-attachment - Storage initialized: %s\r\n", storage.isInitialized() ? "YES" : "NO");
@@ -255,6 +339,7 @@ void eventListener(int eventClass, int eventCode) {
             sprintf(ap_name, "%s%llX", WIFI_AP_NAME_PREFIX, ESP.getEfuseMac());
             
             success = wm.autoConnect(ap_name, WIFI_AP_PASSWORD);
+
             Serial.printf("[D] EVT_REQ_INIT_WIFI wm.autoConnect result: %d\r\n", success);
 
             if (!success) {
@@ -267,6 +352,10 @@ void eventListener(int eventClass, int eventCode) {
         }
 
         case EVT_INIT_WIFI_SUCCESS:
+            // AGGIUNGI qui la chiamata iniziale per ottenere il tempo
+            Serial.println("🕒 WiFi connected, fetching initial remaining time...");
+            protocolHandler.getRemainingTime();
+            
             // CORREZIONE: Dopo WiFi connesso, vai ad autenticazione!
             eventManager.queueEvent(EventManager::kEventUser0, EVT_REQ_AUTHENTICATE);
             break;
@@ -280,14 +369,14 @@ void eventListener(int eventClass, int eventCode) {
             Serial.println("🔐 Authenticating with server...");
             
             // Debug delle credenziali prima dell'autenticazione
-            Serial.printf("🔍 Current device_id: '%s' (length: %d)\r\n", device_id.c_str(), device_id.length());
+            Serial.printf("🔍 Current device_id: '%s' (length: %d)\r\n", ota_device_id.c_str(), ota_device_id.length());
             Serial.printf("🔍 Current secret: '%s' (length: %d)\r\n", 
-                         secret.length() > 0 ? "***SET***" : "***EMPTY***", secret.length());
-            
+                         ota_secret.length() > 0 ? "***SET***" : "***EMPTY***", ota_secret.length());
+
             // Verifica che le credenziali siano state passate correttamente al RequestsHandler
-            requests.setDeviceID(&device_id);
-            requests.setDeviceSecret(&secret);
-            
+            requests.setDeviceID(&ota_device_id);
+            requests.setDeviceSecret(&ota_secret);
+
             success = requests.authenticate();
             eventManager.queueEvent(EventManager::kEventUser0, 
                                    success ? EVT_REQ_FETCH_UPDATE_MANIFEST : EVT_NETWORK_ERROR);
@@ -520,8 +609,10 @@ void setup() {
     Serial.println("5. Reset button checked");
 
     // CORREZIONE: Usa namespace "config" come nel vecchio codice
+    
     prefs.begin("config", false);
     Serial.println("6. Preferences initialized");
+    protocolHandler.begin(&eventManager, &prefs, &uartHandler);
 
     commUart.begin(UART_BAUDRATE, UART_MODE, UART_RX_GPIO, UART_TX_GPIO);
     uartHandler.setPacketDelimiterChars(UART_PROTOCOL_SOL_CHAR, UART_PROTOCOL_EOL_CHAR);
@@ -529,8 +620,9 @@ void setup() {
     uartHandler.setTokenCharSeparators((char*)UART_PROTOCOL_SEPARATOR_CHARS);
     uartHandler.setMessageHandler(uartMessageHandler);
     uartHandler.begin(&commUart);
+   
 
-    protocolHandler.begin(&eventManager, &prefs, &uartHandler);
+    
     
     msec_timer = timerBegin(0, 80, true); // Timer 0, prescaler 80 (1MHz), count up
     timerAttachInterrupt(msec_timer, &msecTimerCallback, false); // Attach interrupt (edge trigger)
@@ -570,8 +662,8 @@ void loop() {
         else if (cmd == "status") {
             Serial.println("📊 SYSTEM STATUS:");
             Serial.printf("WiFi: %s\r\n", WiFi.isConnected() ? "Connected" : "Disconnected");
-            Serial.printf("Device ID: %s\r\n", device_id.c_str());
-            Serial.printf("Secret: %s\r\n", secret.length() > 0 ? "***SET***" : "***EMPTY***");
+            Serial.printf("Device ID: %s\r\n", ota_device_id.c_str());
+            Serial.printf("Secret: %s\r\n", ota_secret.length() > 0 ? "***SET***" : "***EMPTY***");
             Serial.printf("Free Heap: %d bytes\r\n", ESP.getFreeHeap());
         }
         else if (cmd == "forcedownload" || cmd == "force") {

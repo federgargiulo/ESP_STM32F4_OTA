@@ -239,8 +239,8 @@ bool RequestsHandler::checkUpdateFor(const char* chipFamily)
             Serial.println("📦 No OTA firmware info in manifest");
             return false;
         }
-
-        int cmp = cmpVersions(FIRMWARE_VERSION, updateVersion);
+        
+        int cmp = cmpVersions(updateVersion, FIRMWARE_VERSION);
 
         if (cmp > 0) 
         {

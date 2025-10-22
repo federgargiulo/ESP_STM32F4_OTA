@@ -28,15 +28,27 @@ void ProtocolViaUart::begin(EventManager* eventManager, Preferences* prefs, Uart
   this->uartHandler  = uartHandler; // assegna l’UART handler (mancava)
 
   // Credenziali dal NVS
-  this->username       = prefs->getString("device_id", "");
-  this->devicePassword = prefs->getString("secret", "");
+  this->username       = prefs->getString("newPPUUser", "");
+  this->devicePassword = prefs->getString("newPPUPass", "");
 
   // Endpoint server (da defines.h)
   this->serverURL_getRemaining   = API_PROTOCOL_GET_REMAINING_TIME;
   this->serverURL_setConsumedTime = API_PROTOCOL_SET_CONSUMED_TIME;
+  
 
   Serial.printf("📋 Username: %s\r\n", this->username.c_str());
-  Serial.println("✅ Protocol via UART initialized");
+  Serial.println("✅ Protocol via UART initialized"); 
+}
+
+void ProtocolViaUart::PrintUser()  {
+  Serial.printf("📋 Username: %s\r\n", this->username.c_str());
+  Serial.printf("🔑 Password: %s\r\n", this->devicePassword.c_str());
+}
+
+void ProtocolViaUart::updateCredentials(const String& user, const String& pass) {
+  this->username       = user;
+  this->devicePassword = pass;
+  Serial.println("🔁 Protocol UART credentials updated (in-memory)");
 }
 
 // ----------------------------------------------------------------------------
@@ -56,8 +68,11 @@ int ProtocolViaUart::getRemainingTime()
   req["username"] = this->username;
   req["password"] = this->devicePassword;
 
-  String body; serializeJson(req, body);
+  String body; 
+  serializeJson(req, body);
+  
   int code = http.POST(body);
+  
 
   if (code > 0) {
     String resp = http.getString();
@@ -72,15 +87,20 @@ int ProtocolViaUart::getRemainingTime()
     }
   }
   http.end();
-
+ 
   this->timeRem   = rem;
   this->isEnabled = enabled;
-
+  Serial.printf("⏳ Remaining time: %d sec (enabled=%d)\r\n", this->timeRem, this->isEnabled);
   // Risposta UART identica al progetto storico: "TME:<sec>/"
   if (this->uartHandler) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), "TME:%d", this->timeRem);
-    this->uartHandler->sendMessage(buf); // framing/chk + '/' by UartHandler
+    char msg[32];
+    //snprintf(buf, sizeof(buf), "TME:%d", this->timeRem);
+
+    msg[0] = 0x02;
+    msg[1] = 1+ sprintf((char *)&(msg[2]),"TME:%d", this->timeRem);
+    //Serial.printf("Sending via UART tempo: %d, stringa:  %s\r\n", this->timeRem, (char *)&(msg[2]));
+    //Serial.printf("Full message (with STX and length): %s\r\n", (char *)&(msg[0]));
+    this->uartHandler->sendMessage(msg); // framing/chk + '/' by UartHandler
   }
 
   // Eventi
@@ -99,13 +119,14 @@ int ProtocolViaUart::getRemainingTime()
 int ProtocolViaUart::sendConsumedTime()
 {
   // Se l’utente risulta non abilitato dall’ultima GET_TIME → non inviare nulla
-  if (!this->isEnabled) {
+  Serial.printf("Invio tempo consumato: %d sec (enabled=%d)\r\n", this->timeConsumed, this->isEnabled);
+  /*if (!this->isEnabled) {
     if (this->eventManager) {
       this->eventManager->queueEvent(EventManager::kEventUser0, EVT_PROTOCOL_SEND_TIME_FAILURE);
     }
     return -1;
   }
-
+*/
   int rc = -1;
 
   HTTPClient http;
@@ -125,10 +146,15 @@ int ProtocolViaUart::sendConsumedTime()
     rc = 0;
   }
   http.end();
+  Serial.printf("📤 SET_CONSUMED_TIME http code: %d\r\n", code);
 
   // Risposta UART solo su successo (compatibilità vecchio: ACKCNN)
   if (rc == 0 && this->uartHandler) {
-    this->uartHandler->sendMessage("ACKCNN");
+    char msg[32];
+        msg[0] = 0x02;
+        msg[1] = 1+ sprintf((char *)&(msg[2]), "ACKCNN");  
+        Serial.printf("Sending via UART: %s\r\n", (char *)&(msg[0]));
+        this->uartHandler->sendMessage(msg);
   }
 
   if (this->eventManager) {
@@ -200,6 +226,8 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
     if (WiFi.status() == WL_CONNECTED) {
       level = 1;   // 1 = WiFi OK
       // 2 = WiFi + backend OK (test minimo via get-remaining-time)
+      Serial.printf("CONN: Provo con le seguenti credenziali:\r\n");
+      this->PrintUser();
       HTTPClient http;
       http.begin(this->serverURL_getRemaining);
       Serial.printf("CONN: sending get-remaining-time request to %s", this->serverURL_getRemaining.c_str());
@@ -207,18 +235,37 @@ void ProtocolViaUart::handleRegisterTreatmentCommand(char** tokens, int tokenCou
       StaticJsonDocument<192> j;
       j["username"] = this->username;
       j["password"] = this->devicePassword;
+      
       String b; 
       serializeJson(j, b);
       Serial.printf("CONN: get-remaining-time request body: %s\r\n", b.c_str());
       int code = http.POST(b);
       Serial.printf("CONN: get-remaining-time returned code %d\r\n", code);
-      if (code == 200) level = 2;
+      if (code == 200){
+         level = 2;
+      
+        String resp = http.getString();
+        StaticJsonDocument<384> js;
+        DeserializationError err = deserializeJson(js, resp);
+        Serial.printf("CONN: get-remaining-time response: %s\r\n", resp.c_str());
+        if (!err && String((const char*)js["status"]) == "success") {
+          this->timeRem     = js["time_remaining"] | 0;
+          this->isEnabled = js["enabled"]        | false;
+        } else {
+        // fall-through: rem = 0
+      }
+  }
+
       http.end();
     }
     if (this->uartHandler) {
       Serial.printf("CONN: sending level %d\r\n", level);
-      char msg[16];
-      snprintf(msg, sizeof(msg), "CNN:%d", level);
+      char msg[32];
+      //int j=snprintf(msg, sizeof(msg), "CNN:%d", level);
+      //msg[0]=j;
+      msg[0] = 0x02;
+      msg[1] = 1+sprintf((char *)&(msg[2]), "CNN:%d", level);
+      Serial.printf("CONN: sending via UART: %s\r\n", (char *)&(msg[0]));
       this->uartHandler->sendMessage(msg);
     }
     return;

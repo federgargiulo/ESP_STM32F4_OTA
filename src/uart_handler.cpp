@@ -68,7 +68,6 @@ void UartHandler::doReceive()
 
 void UartHandler::_processIncomingPacket()
 {
-	Serial.printf("UART (<len><payload><crc>) lenght = %d\r\n", this->packetLength - 1);
 	if (this->_validatePacketChecksum())
 	{
 		Serial.println("Valid Checksum Received");
@@ -99,18 +98,22 @@ void UartHandler::sendMessage(const char* payload)
 	//		[]  : this->end_of_packet_char
 	//
 	// writes start_of_packet_char on uart
-	this->serial->write(this->start_of_packet_char);
+	//this->serial->write(this->start_of_packet_char);
 	//
 	// writes message payload and termination char in tx buffer, getting the total length
-	uint8_t payloadLength = snprintf(this->txBuffer + 1, sizeof(this->txBuffer) - 2, "%s%c", payload, this->packet_termination_char);
+	uint8_t payloadLength = snprintf(this->txBuffer, sizeof(this->txBuffer) - 2, "%s%c", payload, this->packet_termination_char);
+	//Serial.printf("UART SENDING (<len><payload><crc>): %s\r\n", this->txBuffer);
+	//Serial.printf("UART SENDING dim: %d\r\n", payloadLength);
 	// writes total payload length in byte 0
-	this->txBuffer[0] = payloadLength;
+	//this->txBuffer[1] = payloadLength;
 	// compute and store checksum (of length + payload)
-	this->txBuffer[payloadLength + 1] = this->_computeChecksum(this->txBuffer, payloadLength + 1);
+	this->txBuffer[payloadLength ] = this->_computeChecksum(this->txBuffer+1, payloadLength-1);
+	//Serial.printf("UART CHECKSUM: %d\r\n", this->txBuffer[payloadLength]);
 	// send message: [length][payload+termination][checksum]
-	this->serial->write(this->txBuffer, payloadLength + 2);
+	this->serial->write(this->txBuffer, payloadLength + 1);
 	// writes end_of_packet_char on uart
 	this->serial->write(this->end_of_packet_char);
+	
 	}
 
 

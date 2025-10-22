@@ -24,7 +24,9 @@ class ProtocolViaUart
         //
         void handleGetTimeCommand(char** tokens, int tokenCount);
         void handleRegisterTreatmentCommand(char** tokens, int tokenCount);
+        void updateCredentials(const String& user, const String& pass);
         //
+        void PrintUser();
     private:
         EventManager* eventManager;
         UartHandler* uartHandler;

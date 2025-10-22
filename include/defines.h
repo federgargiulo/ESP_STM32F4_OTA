@@ -1,7 +1,7 @@
 #ifndef _DEFINES_H
 #define _DEFINES_H
 
-#define FIRMWARE_VERSION                "20250922.02"
+#define FIRMWARE_VERSION                "20251023.02"
 
 #define WIFI_AP_NAME_PREFIX             "Cogito_ESP32_"
 #define WIFI_AP_PASSWORD                "12345678"
